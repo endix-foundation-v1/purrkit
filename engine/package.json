@@ -1,7 +1,7 @@
 {
-  "name": "@hyper-evm-toolkit/bridge",
+  "name": "@hyper-evm-toolkit/engine",
   "version": "0.1.0",
-  "description": "Level 3 TypeScript CLOB bridge for Hyperliquid EVM testing — async settlement with matching engine",
+  "description": "Level 3 TypeScript CLOB engine for Hyperliquid EVM testing — async settlement with matching engine",
   "type": "module",
   "scripts": {
     "dev": "./scripts/run_with_npm_version.sh tsx watch src/index.ts",

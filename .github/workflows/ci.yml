@@ -16,7 +16,7 @@ jobs:
       pull-requests: read
     outputs:
       solidity: ${{ steps.filter.outputs.solidity }}
-      bridge: ${{ steps.filter.outputs.bridge }}
+      engine: ${{ steps.filter.outputs.engine }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,8 +32,8 @@ jobs:
               - 'foundry.toml'
               - 'remappings.txt'
               - '.github/workflows/ci.yml'
-            bridge:
-              - 'bridge/**'
+            engine:
+              - 'engine/**'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/ci.yml'
@@ -77,11 +77,11 @@ jobs:
       - name: Run Solidity tests
         run: forge test --match-path "test/unit-tests/vhc/*.t.sol" --summary
 
-  bridge-test:
-    name: bridge-test
+  engine-test:
+    name: engine-test
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.bridge == 'true'
+    if: needs.changes.outputs.engine == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -89,41 +89,41 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version-file: 'bridge/.nvmrc'
+          node-version-file: 'engine/.nvmrc'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint bridge
-        run: npm run lint --workspace=bridge
+      - name: Lint engine
+        run: npm run lint --workspace=engine
 
-      - name: Typecheck bridge
-        run: npm run typecheck --workspace=bridge
+      - name: Typecheck engine
+        run: npm run typecheck --workspace=engine
 
-      - name: Test bridge
-        run: npm run test --workspace=bridge
+      - name: Test engine
+        run: npm run test --workspace=engine
 
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, forge-fmt, forge-test, bridge-test]
+    needs: [changes, forge-fmt, forge-test, engine-test]
     steps:
       - name: Validate required jobs
         run: |
           set -euo pipefail
 
           echo "solidity changed: ${{ needs.changes.outputs.solidity }}"
-          echo "bridge changed:   ${{ needs.changes.outputs.bridge }}"
+          echo "engine changed:   ${{ needs.changes.outputs.engine }}"
 
           if [ "${{ needs.changes.outputs.solidity }}" = "true" ]; then
             [ "${{ needs.forge-fmt.result }}" = "success" ]
             [ "${{ needs.forge-test.result }}" = "success" ]
           fi
 
-          if [ "${{ needs.changes.outputs.bridge }}" = "true" ]; then
-            [ "${{ needs.bridge-test.result }}" = "success" ]
+          if [ "${{ needs.changes.outputs.engine }}" = "true" ]; then
+            [ "${{ needs.engine-test.result }}" = "success" ]
           fi
 
           echo "All required checks passed"

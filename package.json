@@ -1,7 +1,7 @@
 {
   "name": "hyper-evm-toolkit",
   "version": "0.1.0",
-  "description": "Hyperliquid EVM testing toolkit — Solidity simulation (Level 1/2) + TypeScript CLOB bridge (Level 3)",
+  "description": "Hyperliquid EVM testing toolkit — Solidity simulation (Level 1/2) + TypeScript CLOB engine (Level 3)",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/endix-foundation-v1/hyper-evm-toolkit.git"
@@ -9,16 +9,16 @@
   "license": "MIT",
   "type": "module",
   "workspaces": [
-    "bridge"
+    "engine"
   ],
   "scripts": {
     "build:sol": "forge build",
     "test:sol": "forge test",
-    "build:bridge": "npm run build --workspace=bridge",
-    "test:bridge": "npm run test --workspace=bridge",
-    "build": "npm run build:sol && npm run build:bridge",
-    "test": "npm run test:sol && npm run test:bridge",
-    "typecheck": "npm run typecheck --workspace=bridge"
+    "build:engine": "npm run build --workspace=engine",
+    "test:engine": "npm run test --workspace=engine",
+    "build": "npm run build:sol && npm run build:engine",
+    "test": "npm run test:sol && npm run test:engine",
+    "typecheck": "npm run typecheck --workspace=engine"
   },
   "keywords": [
     "hyperliquid",
