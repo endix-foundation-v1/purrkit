@@ -31,7 +31,7 @@ updates:
           - "*"
 
   - package-ecosystem: npm
-    directory: /bridge
+    directory: /engine
     schedule:
       interval: weekly
       day: monday
@@ -41,6 +41,6 @@ updates:
       - type:chore
     open-pull-requests-limit: 3
     groups:
-      npm-bridge:
+      npm-engine:
         patterns:
           - "*"
