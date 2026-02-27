@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose an improvement for hyper-evm-toolkit
+description: Propose an improvement for PurrKit
 title: "[Feature] "
 labels:
   - type:feat
@@ -38,6 +38,6 @@ body:
     id: impact
     attributes:
       label: Scope and impact
-      description: Affected area (Solidity libs, VHC simulation, TS bridge, docs)
+      description: Affected area (Solidity libs, VHC simulation, TS engine, docs)
     validations:
       required: true

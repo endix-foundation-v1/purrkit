@@ -74,8 +74,12 @@ jobs:
       - name: Build Solidity
         run: forge build
 
-      - name: Run Solidity tests
-        run: forge test --match-path "test/unit-tests/vhc/*.t.sol" --summary
+      - name: Run offline Solidity tests
+        run: |
+          # VHC deterministic simulation tests (5 files, ~55 tests)
+          forge test --match-path "test/unit-tests/vhc/*.t.sol" --summary
+          # Offline regression tests (no RPC required)
+          forge test --match-path "test/unit-tests/OfflineTest.t.sol" --summary
 
   engine-test:
     name: engine-test

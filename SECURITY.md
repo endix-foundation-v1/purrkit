@@ -13,7 +13,7 @@ Do not report vulnerabilities through public GitHub issues.
 
 Use GitHub Private Vulnerability Reporting:
 
-- https://github.com/endix-foundation-v1/hyper-evm-toolkit/security/advisories/new
+- https://github.com/endix-foundation-v1/purrkit/security/advisories/new
 
 Please include:
 

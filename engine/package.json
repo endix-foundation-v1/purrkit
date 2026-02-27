@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-evm-toolkit/engine",
+  "name": "@purrkit/engine",
   "version": "0.1.0",
   "description": "Level 3 TypeScript CLOB engine for Hyperliquid EVM testing — async settlement with matching engine",
   "type": "module",

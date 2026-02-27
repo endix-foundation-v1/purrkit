@@ -1,6 +1,6 @@
-# Contributing to hyper-evm-toolkit
+# Contributing to PurrKit
 
-Thanks for improving hyper-evm-toolkit.
+Thanks for improving PurrKit.
 
 ## Before opening an issue
 
@@ -13,10 +13,10 @@ Thanks for improving hyper-evm-toolkit.
 npm ci
 forge build
 forge test -vvv
-npm run lint --workspace=bridge
-npm run format:check --workspace=bridge
-npm run typecheck --workspace=bridge
-npm run test --workspace=bridge
+npm run lint --workspace=engine
+npm run format:check --workspace=engine
+npm run typecheck --workspace=engine
+npm run test --workspace=engine
 ```
 
 ## Branch and PR workflow
@@ -30,7 +30,7 @@ npm run test --workspace=bridge
 ## Coding guidelines
 
 - Solidity changes must preserve single-path settlement behavior.
-- Add tests for behavior changes in simulation and bridge logic.
+- Add tests for behavior changes in simulation and engine logic.
 - Keep naming consistent with existing codebase patterns.
 - Avoid temporary or debug-only code in committed changes.
 

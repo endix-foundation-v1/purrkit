@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible issue in hyper-evm-toolkit
+description: Report a reproducible issue in PurrKit
 title: "[Bug] "
 labels:
   - type:fix

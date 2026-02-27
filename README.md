@@ -1,12 +1,12 @@
-# hyper-evm-toolkit
+# PurrKit
 
-![License](https://img.shields.io/github/license/endix-foundation-v1/hyper-evm-toolkit)
+![License](https://img.shields.io/github/license/endix-foundation-v1/purrkit)
 ![Solidity](https://img.shields.io/badge/solidity-%3E%3D0.8.0-blue)
 ![TypeScript](https://img.shields.io/badge/typescript-%3E%3D5.0-blue)
 
 ## The all-in-one toolkit for building and testing on HyperEVM
 
-A unified framework that combines **Solidity libraries** for HyperEVM development with a **three-tier testing system** for HyperCore interactions. Install via `forge install` (Solidity only) or `npm install` (full toolkit with Level 3 bridge).
+A unified framework that combines **Solidity libraries** for HyperEVM development with a **three-tier testing system** for HyperCore interactions. Install via `forge install` (Solidity only) or `npm install` (full toolkit with Level 3 engine).
 
 ### What's in the box
 
@@ -14,7 +14,7 @@ A unified framework that combines **Solidity libraries** for HyperEVM developmen
 |-------|----------|---------|
 | `src/` | Solidity | CoreWriterLib, PrecompileLib, TokenRegistry — production libraries |
 | `test/simulation/` | Solidity | Level 1 & 2 — local HyperCore simulation for Foundry tests |
-| `bridge/` | TypeScript | Level 3 — realistic CLOB matching engine with async settlement |
+| `engine/` | TypeScript | Level 3 — realistic CLOB matching engine with async settlement |
 
 ---
 
@@ -23,14 +23,14 @@ A unified framework that combines **Solidity libraries** for HyperEVM developmen
 ### Foundry (Solidity Level 1 & 2)
 
 ```sh
-forge install endix-foundation-v1/hyper-evm-toolkit
-echo "@hyper-evm-toolkit/=lib/hyper-evm-toolkit/" >> remappings.txt
+forge install endix-foundation-v1/purrkit
+echo "@purrkit/=lib/purrkit/" >> remappings.txt
 ```
 
-### npm (Full toolkit with Level 3 bridge)
+### npm (Full toolkit with Level 3 engine)
 
 ```sh
-npm install hyper-evm-toolkit
+npm install purrkit
 ```
 
 ---
@@ -99,7 +99,7 @@ Your Contract
 |------|-------------------|----------------|----------|
 | **Level 1 — Auto-Apply** | `nextBlock()` auto-fills all queued spot and perp orders at the limit price | Zero | Most protocol tests |
 | **Level 2 — Explicit Settlement** | `consumeAllAndReturn()` + manual `applyFilledSpotOrder()`, `applyFilledPerpOrder()`, etc. | Moderate | Testing rejection, partial fill, error handling |
-| **Level 3 — Realistic Bridge** | TypeScript bridge with real CLOB matching engine for both spot and perps ([`bridge/`](./bridge/)) | Advanced | Production-grade simulation with realistic async settlement |
+| **Level 3 — Realistic Engine** | TypeScript engine with real CLOB matching for both spot and perps ([`engine/`](./engine/)) | Advanced | Production-grade simulation with realistic async settlement |
 
 ---
 
@@ -108,8 +108,8 @@ Your Contract
 All VHC tests inherit from `BaseSimulatorTest`:
 
 ```solidity
-import {BaseSimulatorTest} from "@hyper-evm-toolkit/test/BaseSimulatorTest.sol";
-import {CoreSimulatorLib} from "@hyper-evm-toolkit/test/simulation/CoreSimulatorLib.sol";
+import {BaseSimulatorTest} from "@purrkit/test/BaseSimulatorTest.sol";
+import {CoreSimulatorLib} from "@purrkit/test/simulation/CoreSimulatorLib.sol";
 
 contract MyProtocolTest is BaseSimulatorTest {
     address alice = makeAddr("alice");
@@ -189,7 +189,7 @@ function test_perpLong() public {
 Consume queued actions and apply outcomes manually for full control.
 
 ```solidity
-import {CoreWriterSim} from "@hyper-evm-toolkit/test/simulation/CoreWriterSim.sol";
+import {CoreWriterSim} from "@purrkit/test/simulation/CoreWriterSim.sol";
 
 function test_rejectedOrder() public {
     vm.prank(alice);
@@ -249,11 +249,11 @@ Level 1 and Level 2 can be mixed freely in the same test, for both spot and perp
 
 ### Level 3: Realistic Bridge
 
-The [`bridge/`](./bridge/) directory contains a full TypeScript CLOB matching engine that provides realistic async settlement for both **spot and perp** orders. It runs as a sidecar process alongside Anvil, polling the CoreWriterSim's ring buffer for queued actions, running them through a real order book, and settling via `applyBridgeActionResult()` (spot) or `applyPerpBridgeActionResult()` (perps).
+The [`engine/`](./engine/) directory contains a full TypeScript CLOB matching engine that provides realistic async settlement for both **spot and perp** orders. It runs as a sidecar process alongside Anvil, polling the CoreWriterSim's ring buffer for queued actions, running them through a real order book, and settling via `applyBridgeActionResult()` (spot) or `applyPerpBridgeActionResult()` (perps).
 
 ```
 ┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  Your Contract   │────►│  CoreWriterSim   │────►│  TS Bridge      │
+│  Your Contract   │────►│  CoreWriterSim   │────►│  TS Engine      │
 │  (Foundry test)  │     │  (ring buffer)   │     │  (CLOB engine)  │
 │                  │◄────│                  │◄────│                 │
 │  balances update │     │  applyBridge...  │     │  match result   │
@@ -271,9 +271,9 @@ Features:
 - Deterministic replay via command log
 - WebSocket real-time order book / trade streams
 
-#### Supported actions in Level 3 bridge
+#### Supported actions in Level 3 engine
 
-The TypeScript bridge currently processes these CoreWriter action kinds:
+The TypeScript engine currently processes these CoreWriter action kinds:
 
 - `LIMIT_ORDER_ACTION` (spot + perp)
 - `CANCEL_ORDER_BY_OID_ACTION`
@@ -305,10 +305,10 @@ coreWriterActionBridge: {
 }
 ```
 
-See [`bridge/README.md`](./bridge/README.md) for full documentation.
+See [`engine/README.md`](./engine/README.md) for full documentation.
 
 ```bash
-cd bridge && npm install && npm run dev
+cd engine && npm install && npm run dev
 ```
 
 ---
@@ -430,9 +430,9 @@ For testing framework examples:
 This toolkit is a fork and extension of [`hyper-evm-lib`](https://github.com/hyperliquid-dev/hyper-evm-lib) by [Obsidian Audits](https://github.com/ObsidianAudits) ([0xjuaan](https://github.com/0xjuaan), [0xSpearmint](https://github.com/0xspearmint)), with additions by [Endix](https://github.com/endix-foundation-v1):
 
 - **Virtual HyperCore (VHC)** — Three-tier local testing framework for spot and perps
-- **Level 3 Bridge** — TypeScript CLOB matching engine for realistic async settlement (spot + perps)
+- **Level 3 Engine** — TypeScript CLOB matching engine for realistic async settlement (spot + perps)
 - **Perp Bridge Settlement** — Full perpetual contract simulation with position tracking, PnL, fees, and deferred orders
 
-For support, bug reports, or integration questions, open an [issue](https://github.com/endix-foundation-v1/hyper-evm-toolkit/issues).
+For support, bug reports, or integration questions, open an [issue](https://github.com/endix-foundation-v1/purrkit/issues).
 
 Contributions welcome. Help us make building on Hyperliquid as smooth and secure as possible.
