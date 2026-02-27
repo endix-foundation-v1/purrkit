@@ -87,68 +87,65 @@ contract VHCFeeSettlementTest is BaseSimulatorTest {
         assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore + ORDER_SIZE);
     }
 
-    function test_deferredOrder_executesOnPriceMatch() public {
+    function test_spotOrder_fillsImmediatelyAtLimitPx() public {
         uint64 quoteBefore = PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total;
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
 
         _placeSpotOrder(alice, true, PRICE_80, ORDER_SIZE, 14);
         CoreSimulatorLib.nextBlock();
 
-        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 1);
-        assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, quoteBefore);
-        assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore);
+        // ADR-018: order fills immediately at limitPx, no deferral
+        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 0);
 
-        _setSpotPxNormalized(PRICE_75);
-        CoreSimulatorLib.nextBlock();
-
-        uint64 quoteAmount = _quoteAmount(ORDER_SIZE, PRICE_75);
+        uint64 quoteAmount = _quoteAmount(ORDER_SIZE, PRICE_80);
         uint64 feeAmount = _feeAmount(quoteAmount);
 
-        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 0);
         assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, quoteBefore - quoteAmount - feeAmount);
         assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore + ORDER_SIZE);
-
-        (,,,, uint64 executionPrice) = hyperCore.getOrderOutcome(14);
-        assertEq(executionPrice, PRICE_75);
     }
 
-    function test_deferredOrder_withFeeOnExecution() public {
+    function test_feeComputedOnLimitPx() public {
         CoreSimulatorLib.setSpotMakerFee(400);
 
         uint64 quoteBefore = PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total;
 
+        // ADR-018: order fills immediately at limitPx, no deferral
         _placeSpotOrder(alice, true, PRICE_80, ORDER_SIZE, 15);
         CoreSimulatorLib.nextBlock();
 
-        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 1);
-
-        _setSpotPxNormalized(PRICE_75);
-        CoreSimulatorLib.nextBlock();
+        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 0);
 
         uint64 quoteAfter = PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total;
         uint64 actualDebit = quoteBefore - quoteAfter;
 
-        uint64 executionQuote = _quoteAmount(ORDER_SIZE, PRICE_75);
+        // Fee is computed on limitPx (the execution price), not spot price
+        uint64 executionQuote = _quoteAmount(ORDER_SIZE, PRICE_80);
         uint64 executionFee = _feeAmount(executionQuote);
 
-        uint64 deferredQuote = _quoteAmount(ORDER_SIZE, PRICE_100);
-        uint64 deferredFee = _feeAmount(deferredQuote);
+        // Debit at spot price would be different
+        uint64 spotQuote = _quoteAmount(ORDER_SIZE, PRICE_100);
+        uint64 spotFee = _feeAmount(spotQuote);
 
-        assertEq(actualDebit, executionQuote + executionFee);
-        assertTrue(actualDebit != deferredQuote + deferredFee);
+        assertEq(actualDebit, executionQuote + executionFee, "Debit should use limitPx as execution price");
+        assertTrue(actualDebit != spotQuote + spotFee, "Should differ from what spot price would produce");
     }
 
-    function test_spotOrders_neverReachExecuteRawAction() public {
+    function test_spotOrders_alwaysRouteThroughBridge() public {
         uint64 quoteBefore = PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total;
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
 
-        _placeSpotOrder(alice, true, uint64(1e8), ORDER_SIZE, 16);
+        // ADR-018: all spot orders route through bridge regardless of price relationship
+        _placeSpotOrder(alice, true, PRICE_100, ORDER_SIZE, 16);
         CoreSimulatorLib.nextBlock();
 
-        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 1);
+        // Order fills immediately through bridge path (no deferral, no executeRawAction)
+        assertEq(CoreSimulatorLib.getDeferredOrderCount(), 0);
         assertEq(CoreSimulatorLib.getQueuedActionCount(), 0);
-        assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, quoteBefore);
-        assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore);
+
+        uint64 quoteAmount = _quoteAmount(ORDER_SIZE, PRICE_100);
+        uint64 feeAmount = _feeAmount(quoteAmount);
+        assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, quoteBefore - quoteAmount - feeAmount);
+        assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore + ORDER_SIZE);
     }
 
     function _placeSpotOrder(address trader, bool isBuy, uint64 limitPx, uint64 sz, uint128 cloid) internal {

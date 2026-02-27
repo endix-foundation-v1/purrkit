@@ -47,12 +47,13 @@ contract FeeSimulationTest is Test {
         uint64 usdcAfter = PrecompileLib.spotBalance(user, USDC).total;
         uint64 hypeAfter = PrecompileLib.spotBalance(user, HYPE).total;
 
-        PrecompileLib.TokenInfo memory hypeInfo = PrecompileLib.tokenInfo(HYPE);
-        uint64 spotPxRaw = hyperCore.readSpotPx(HYPE_SPOT) * uint64(10 ** hypeInfo.szDecimals);
-        uint64 amountIn = uint64((uint256(baseSz) * uint256(spotPxRaw)) / 1e8);
-        uint64 fee = uint64(uint256(amountIn) * 400 / 1e6);
+        // ADR-018: limitPx is passed directly as executionPrice to applyBridgeActionResult.
+        // HyperCore computes: quoteAmount = (filledAmount * executionPrice) / 1e8
+        // Fee is still applied inside applyBridgeActionResult.
+        uint64 quoteAmount = uint64((uint256(baseSz) * uint256(limitPx)) / 1e8);
+        uint64 fee = uint64(uint256(quoteAmount) * 400 / 1e6);
 
-        assertEq(usdcBefore - usdcAfter, amountIn + fee, "USDC debit should equal notional plus maker fee");
+        assertEq(usdcBefore - usdcAfter, quoteAmount + fee, "USDC debit should equal notional plus maker fee");
         assertEq(hypeAfter - hypeBefore, baseSz, "Exact base amount should be received");
     }
 
@@ -80,11 +81,11 @@ contract FeeSimulationTest is Test {
         uint64 usdcAfter = PrecompileLib.spotBalance(user, USDC).total;
         uint64 hypeAfter = PrecompileLib.spotBalance(user, HYPE).total;
 
-        PrecompileLib.TokenInfo memory hypeInfo = PrecompileLib.tokenInfo(HYPE);
-        uint64 spotPxRaw = hyperCore.readSpotPx(HYPE_SPOT) * uint64(10 ** hypeInfo.szDecimals);
-        uint64 amountOut = uint64((uint256(baseSz) * uint256(spotPxRaw)) / 1e8);
-        uint64 fee = uint64(uint256(amountOut) * 280 / 1e6);
-        uint64 netProceeds = amountOut - fee;
+        // ADR-018: limitPx is passed directly as executionPrice to applyBridgeActionResult.
+        // Fee is still applied inside applyBridgeActionResult.
+        uint64 quoteAmount = uint64((uint256(baseSz) * uint256(limitPx)) / 1e8);
+        uint64 fee = uint64(uint256(quoteAmount) * 280 / 1e6);
+        uint64 netProceeds = quoteAmount - fee;
 
         assertEq(usdcAfter - usdcBefore, netProceeds, "Quote proceeds should net out fee");
         assertEq(hypeBefore - hypeAfter, baseSz, "Base balance should decrease by sell size");

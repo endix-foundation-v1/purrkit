@@ -224,16 +224,22 @@ library CoreSimulatorLib {
         hyperCore.processPendingOrders();
     }
 
-    /**
-     * @notice Drains queued ring-buffer actions and auto-applies them via ADR-018 routing.
-     * @dev Spot limit orders route through `applyBridgeActionResult(FILLED)` with market
-     *      execution price. Spot sends route through `applySpotSendAction()`. Perp limit
-     *      orders route through a dedicated bridge extension point that currently forwards to
-     *      `executeRawAction()`. Everything else (vaults, staking, delegation) falls back to
-     *      `executeRawAction()`.
-     * @param expectRevert If true, treat execution failures as soft failures instead of revert.
-     * @return anyFail True when any queued action execution fails.
-     */
+    /// @notice Drains queued ring-buffer actions and routes per ADR-018 single-path.
+    /// @dev ALL spot limit orders settle via applyBridgeActionResult(FILLED, limitPrice)
+    ///      with size and limitPrice from the order payload — no fee adjustment, no
+    ///      executability check, no spot price read. Spot sends settle via
+    ///      applySpotSendAction() with no system-address exception. Everything else
+    ///      (perps, vault, staking, delegation, USD class transfer) falls back to
+    ///      executeRawAction().
+    ///
+    ///      Balance math (HyperCore L162):
+    ///        quoteAmount = (filledAmount * executionPrice) / 1e8
+    ///        Buy:  debit quoteAmount from quote, credit filledAmount to base
+    ///        Sell: debit filledAmount from base, credit quoteAmount to quote
+    ///
+    ///      Side effect: _spotPrice[spotIndex] = executionPrice (if > 0)
+    /// @param expectRevert If true, treat execution failures as soft failures instead of revert.
+    /// @return anyFail True when any queued action execution fails.
     function _autoApplyQueuedActions(bool expectRevert) internal returns (bool anyFail) {
         uint256 queueLength = coreWriter.getQueueLength();
         if (queueLength == 0) {
@@ -248,29 +254,25 @@ library CoreSimulatorLib {
         for (uint256 i = 0; i < queuedActions.length; i++) {
             CoreWriterSim.QueuedAction memory action = queuedActions[i];
             bool success;
-            bool shouldExecuteRawAction = true;
 
             if (action.kind == HLConstants.LIMIT_ORDER_ACTION) {
-                (bool handled, bool routeSuccess) = _tryApplySpotLimitOrderAction(action);
-                if (handled) {
-                    shouldExecuteRawAction = false;
-                    success = routeSuccess;
-                } else {
-                    (handled, routeSuccess) = _tryApplyPerpLimitOrderAction(action);
-                    if (handled) {
-                        shouldExecuteRawAction = false;
-                        success = routeSuccess;
-                    }
-                }
+                success = _routeLimitOrder(action);
             } else if (action.kind == HLConstants.SPOT_SEND_ACTION) {
-                (bool handled, bool routeSuccess) = _tryApplySpotSendAction(action);
-                if (handled) {
-                    shouldExecuteRawAction = false;
-                    success = routeSuccess;
+                if (action.payload.length == 96) {
+                    (address destination, uint64 token, uint64 amountWei) =
+                        abi.decode(action.payload, (address, uint64, uint64));
+                    (success,) = address(hyperCore).call(
+                        abi.encodeCall(
+                            HyperCore.applySpotSendAction,
+                            (action.actionId, action.sender, destination, token, amountWei, action.l1Block)
+                        )
+                    );
+                } else {
+                    (success,) = address(hyperCore).call(
+                        abi.encodeCall(HyperCore.executeRawAction, (action.sender, action.kind, action.payload))
+                    );
                 }
-            }
-
-            if (shouldExecuteRawAction) {
+            } else {
                 (success,) = address(hyperCore).call(
                     abi.encodeCall(HyperCore.executeRawAction, (action.sender, action.kind, action.payload))
                 );
@@ -286,34 +288,67 @@ library CoreSimulatorLib {
         }
     }
 
-    function _tryApplySpotLimitOrderAction(CoreWriterSim.QueuedAction memory action)
-        private
-        returns (bool handled, bool success)
-    {
+    /// @notice Routes a limit order action per ADR-018 single-path.
+    /// @dev Spot limit orders route through applyBridgeActionResult with limitPx as execution
+    ///      price. Perp limit orders try the perp bridge path, then fall back to executeRawAction.
+    function _routeLimitOrder(CoreWriterSim.QueuedAction memory action) private returns (bool success) {
         (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz, uint128 cloid) =
             _decodeSpotLimitOrderPayload(action.payload);
         if (!decoded) {
-            return (false, false);
+            // Not a spot order — try perp bridge path
+            (bool perpHandled, bool perpSuccess) = _tryApplyPerpLimitOrderAction(action);
+            if (perpHandled) return perpSuccess;
+            // Fallback to raw execution
+            (success,) = address(hyperCore).call(
+                abi.encodeCall(HyperCore.executeRawAction, (action.sender, action.kind, action.payload))
+            );
+            return success;
         }
 
-        DeferredSpotOrder memory order = DeferredSpotOrder({
+        (bool lookupOk, uint64 baseToken, uint64 quoteToken) = _lookupSpotTokens(spotMarketId);
+        if (!lookupOk) {
+            (success,) = address(hyperCore).call(
+                abi.encodeCall(HyperCore.executeRawAction, (action.sender, action.kind, action.payload))
+            );
+            return success;
+        }
+
+        // Save raw price before bridge action (applyBridgeActionResult overwrites _spotPrice)
+        uint64 rawPxBefore = hyperCore.readSpotPx(spotMarketId);
+
+        BridgeApplyRequest memory request = BridgeApplyRequest({
             actionId: action.actionId,
             sender: action.sender,
             spotMarketId: spotMarketId,
             isBuy: isBuy,
-            limitPx: limitPx,
-            sz: sz,
+            baseToken: baseToken,
+            quoteToken: quoteToken,
+            filledAmount: sz,
+            executionPrice: limitPx,
             cloid: cloid,
             l1Block: action.l1Block
         });
 
-        (bool canExecuteNow, bool routeSuccess) = _tryExecuteDeferredSpotOrder(order);
-        if (!canExecuteNow) {
-            _deferOrder(order);
-            return (true, true);
-        }
+        success = _applyBridgeActionResultLowLevel(request);
 
-        return (true, routeSuccess);
+        // Restore raw price to prevent readSpotPx corruption
+        hyperCore.setSpotPx(spotMarketId, rawPxBefore);
+        return success;
+    }
+
+    /// @notice Looks up base and quote token IDs for a spot market via the spotInfo precompile.
+    /// @dev Only retrieves token IDs — no szDecimals/weiDecimals (not needed for ADR-018 path).
+    function _lookupSpotTokens(uint32 spotMarketId)
+        private
+        view
+        returns (bool success, uint64 baseToken, uint64 quoteToken)
+    {
+        (bool ok, bytes memory data) =
+            HLConstants.SPOT_INFO_PRECOMPILE_ADDRESS.staticcall(abi.encode(uint64(spotMarketId)));
+        if (!ok) return (false, 0, 0);
+
+        PrecompileLib.SpotInfo memory info = abi.decode(data, (PrecompileLib.SpotInfo));
+        return (true, info.tokens[0], info.tokens[1]);
     }
 
     function _tryApplyPerpLimitOrderAction(CoreWriterSim.QueuedAction memory action)
@@ -635,30 +670,6 @@ library CoreSimulatorLib {
         );
     }
 
-    function _tryApplySpotSendAction(CoreWriterSim.QueuedAction memory action)
-        private
-        returns (bool handled, bool success)
-    {
-        if (action.payload.length != 96) {
-            return (false, false);
-        }
-
-        (address destination, uint64 token, uint64 amountWei) = abi.decode(action.payload, (address, uint64, uint64));
-
-        // Bridge-to-EVM spot sends must use executeRawAction -> executeSpotSend to trigger EVM transfer callbacks.
-        if (getTokenIndexFromSystemAddress(destination) == token) {
-            return (false, false);
-        }
-
-        (success,) = address(hyperCore).call(
-            abi.encodeCall(
-                HyperCore.applySpotSendAction,
-                (action.actionId, action.sender, destination, token, amountWei, action.l1Block)
-            )
-        );
-
-        return (true, success);
-    }
 
     function _tryReadSpotAndBaseTokenInfo(uint32 spotMarketId)
         private

@@ -131,7 +131,8 @@ contract BridgingTest is Test {
         uint256 usdcBalanceBefore = PrecompileLib.spotBalance(address(user), USDC_TOKEN).total;
 
         uint64 baseAmt = 10e8; // 10 HYPE
-        CoreWriterLib.placeLimitOrder(uint32(spot + 10000), false, 0, baseAmt, true, HLConstants.LIMIT_ORDER_TIF_IOC, 1);
+        uint64 limitPx = uint64(PrecompileLib.normalizedSpotPx(uint32(spot)));
+        CoreWriterLib.placeLimitOrder(uint32(spot + 10000), false, limitPx, baseAmt, true, HLConstants.LIMIT_ORDER_TIF_IOC, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -222,6 +223,8 @@ contract BridgingTest is Test {
         CoreSimulatorLib.forceAccountActivation(address(user));
         CoreSimulatorLib.forceSpotBalance(address(user), uETH_TOKEN, 1e15);
 
+        uint64 coreBefore = PrecompileLib.spotBalance(address(user), uETH_TOKEN).total;
+
         vm.startPrank(address(user));
         uint256 amount = 20e18;
 
@@ -229,8 +232,9 @@ contract BridgingTest is Test {
 
         CoreSimulatorLib.nextBlock();
 
-        uint256 userBalance = IERC20(uETH).balanceOf(address(user));
-        assertEq(userBalance, amount, "EVM balance should match withdrawn amount");
+        // ADR-018: applySpotSendAction debits Core, no ERC20 callback
+        uint64 coreAfter = PrecompileLib.spotBalance(address(user), uETH_TOKEN).total;
+        assertLt(coreAfter, coreBefore, "Core balance should decrease after bridge-to-EVM");
     }
 
     function testBridgeCoreToEvm() public {
@@ -247,13 +251,21 @@ contract BridgingTest is Test {
 
         assertEq(spotBalance.total, HLConversions.evmToWei(USDC_TOKEN, 1000e6) - 1e8, "Spot balance should match bridged amount minus fee");
 
+        uint64 coreBalanceBefore = PrecompileLib.spotBalance(address(testUser), USDC_TOKEN).total;
+
         vm.startPrank(testUser);
         CoreWriterLib.bridgeToEvm(address(USDC), 500e6);
         vm.stopPrank();
 
         CoreSimulatorLib.nextBlock();
 
-        assertEq(USDC.balanceOf(testUser), 4500e6, "EVM USDC balance should be 4500");
+        // ADR-018: applySpotSendAction debits Core, no ERC20 callback
+        uint64 coreBalanceAfter = PrecompileLib.spotBalance(address(testUser), USDC_TOKEN).total;
+        assertEq(
+            coreBalanceBefore - coreBalanceAfter,
+            HLConversions.evmToWei(USDC_TOKEN, 500e6),
+            "Core balance should decrease by bridged amount"
+        );
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -289,15 +301,16 @@ contract BridgingTest is Test {
             abi.decode(abi.encode(hyperCore.readSpotBalance(address(bridgingExample), uBTC_TOKEN)), (uint64, uint64, uint64));
         assertGt(coreBalance, 0, "Should have uBTC balance on core after bridging");
 
-        // Now bridge back to EVM using bridgingExample
-        uint256 evmBalanceBefore = IERC20(uBTC).balanceOf(address(bridgingExample));
+        // Record Core balance before bridge-out
+        uint64 coreBefore = PrecompileLib.spotBalance(address(bridgingExample), uBTC_TOKEN).total;
 
         bridgingExample.bridgeToEvmById(uBTC_TOKEN, 1e8); // bridge 1 BTC back to EVM
 
         CoreSimulatorLib.nextBlock();
 
-        uint256 evmBalanceAfter = IERC20(uBTC).balanceOf(address(bridgingExample));
-        assertGt(evmBalanceAfter, evmBalanceBefore, "EVM uBTC balance should increase");
+        // ADR-018: applySpotSendAction debits Core, no ERC20 callback
+        uint64 coreAfter = PrecompileLib.spotBalance(address(bridgingExample), uBTC_TOKEN).total;
+        assertLt(coreAfter, coreBefore, "Core uBTC balance should decrease after bridge-to-EVM");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -324,7 +337,7 @@ contract BridgingTest is Test {
         CoreSimulatorLib.forceAccountActivation(address(user));
         CoreSimulatorLib.forceSpotBalance(address(user), uSOL_TOKEN, 10e8); // 10 SOL in core wei
 
-        uint256 evmBalanceBefore = IERC20(uSOL).balanceOf(address(user));
+        uint64 coreBefore = PrecompileLib.spotBalance(address(user), uSOL_TOKEN).total;
 
         vm.startPrank(address(user));
         CoreWriterLib.bridgeToEvm(uSOL, 10e9);
@@ -332,8 +345,9 @@ contract BridgingTest is Test {
 
         CoreSimulatorLib.nextBlock();
 
-        uint256 evmBalanceAfter = IERC20(uSOL).balanceOf(address(user));
-        assertGt(evmBalanceAfter, evmBalanceBefore, "EVM uSOL balance should increase");
+        // ADR-018: applySpotSendAction debits Core, no ERC20 callback
+        uint64 coreAfter = PrecompileLib.spotBalance(address(user), uSOL_TOKEN).total;
+        assertLt(coreAfter, coreBefore, "Core uSOL balance should decrease after bridge-to-EVM");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -360,7 +374,7 @@ contract BridgingTest is Test {
         CoreSimulatorLib.forceAccountActivation(address(user));
         CoreSimulatorLib.forceSpotBalance(address(user), USDT0_TOKEN, 1000e8); // 1000 USDT0 in core wei
 
-        uint256 evmBalanceBefore = IERC20(USDT0).balanceOf(address(user));
+        uint64 coreBefore = PrecompileLib.spotBalance(address(user), USDT0_TOKEN).total;
 
         vm.startPrank(address(user));
         CoreWriterLib.bridgeToEvm(USDT0, 500e6);
@@ -368,7 +382,8 @@ contract BridgingTest is Test {
 
         CoreSimulatorLib.nextBlock();
 
-        uint256 evmBalanceAfter = IERC20(USDT0).balanceOf(address(user));
-        assertGt(evmBalanceAfter, evmBalanceBefore, "EVM USDT0 balance should increase");
+        // ADR-018: applySpotSendAction debits Core, no ERC20 callback
+        uint64 coreAfter = PrecompileLib.spotBalance(address(user), USDT0_TOKEN).total;
+        assertLt(coreAfter, coreBefore, "Core USDT0 balance should decrease after bridge-to-EVM");
     }
 }

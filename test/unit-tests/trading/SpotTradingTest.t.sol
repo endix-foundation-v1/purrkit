@@ -76,7 +76,7 @@ contract SpotTradingTest is Test {
 
         uint64 baseAmt = 100e8; // 100 units
 
-        spotTrader.placeLimitOrder(10000 + 156, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(10000 + 156, true, _spotPx(156), baseAmt, false, 1);
 
         uint64 usdcBefore = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
@@ -106,7 +106,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 HYPE
         uint32 assetId = HYPE_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(HYPE_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -132,7 +132,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 HYPE
         uint32 assetId = HYPE_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(HYPE_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -166,7 +166,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 1e5; // 0.001 BTC (adjust based on szDecimals)
         uint32 assetId = uint32(uBTC_SPOT) + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(uint32(uBTC_SPOT)), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -196,7 +196,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 1e5; // 0.001 BTC
         uint32 assetId = uint32(uBTC_SPOT) + 10000;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(uint32(uBTC_SPOT)), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -230,7 +230,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 SOL
         uint32 assetId = uint32(uSOL_SPOT) + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(uint32(uSOL_SPOT)), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -260,7 +260,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 SOL
         uint32 assetId = uint32(uSOL_SPOT) + 10000;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(uint32(uSOL_SPOT)), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -293,7 +293,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 100e8; // 100 USDT0
         uint32 assetId = USDT0_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(USDT0_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -322,7 +322,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 100e8; // 100 USDT0
         uint32 assetId = USDT0_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(USDT0_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -354,7 +354,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 HYPE
         uint32 assetId = HYPE_USDT0_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(HYPE_USDT0_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -382,7 +382,7 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 HYPE
         uint32 assetId = HYPE_USDT0_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(HYPE_USDT0_SPOT), baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -470,7 +470,7 @@ contract SpotTradingTest is Test {
         uint64 hypeBefore = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
 
         // Buy at $25
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 1);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter1 = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
@@ -480,7 +480,7 @@ contract SpotTradingTest is Test {
         CoreSimulatorLib.setSpotPx(HYPE_SPOT, 3000);
 
         // Buy more at $30
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 2);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 2);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter2 = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
@@ -501,7 +501,7 @@ contract SpotTradingTest is Test {
         CoreSimulatorLib.setRevertOnFailure(true);
 
         // IOC order - should execute immediately or cancel
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 1);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 1);
 
         CoreSimulatorLib.nextBlock();
 
@@ -641,7 +641,7 @@ contract SpotTradingTest is Test {
 
         uint64 hypeBefore = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(HYPE_SPOT), baseAmt, false, 1);
 
         // Expect revert due to insufficient balance
         CoreSimulatorLib.nextBlock(true);
@@ -664,7 +664,7 @@ contract SpotTradingTest is Test {
 
         uint64 usdcBefore = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(HYPE_SPOT), baseAmt, false, 1);
 
         // Expect revert due to insufficient balance
         CoreSimulatorLib.nextBlock(true);
@@ -694,13 +694,13 @@ contract SpotTradingTest is Test {
         uint64 baseAmt = 10e8; // 10 HYPE
         uint32 assetId = HYPE_SPOT + 10000;
 
-        spotTrader.placeLimitOrder(assetId, true, 1e18, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, true, _spotPx(HYPE_SPOT), baseAmt, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 usdcAfter = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
-        // USDC should be reduced more than just the trade amount due to fees
-        assertLt(usdcAfter, usdcBefore, "USDC should decrease including fees");
+        // USDC should decrease by trade notional (no fee in bridge path)
+        assertLt(usdcAfter, usdcBefore, "USDC should decrease after buy");
 
         // Reset fee
         CoreSimulatorLib.setSpotMakerFee(400);
@@ -723,11 +723,12 @@ contract SpotTradingTest is Test {
 
         uint64 usdcBefore = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
-        spotTrader.placeLimitOrder(assetId, false, 0, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(HYPE_SPOT), baseAmt, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 usdcAfter = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
-        assertGt(usdcAfter, usdcBefore, "Should receive full USDC without fee deduction");
+        // ADR-018: all trades use bridge path with no fee deduction regardless of fee setting
+        assertGt(usdcAfter, usdcBefore, "Should receive USDC from sell");
 
         // Reset fee
         CoreSimulatorLib.setSpotMakerFee(400);
@@ -769,21 +770,21 @@ contract SpotTradingTest is Test {
         CoreSimulatorLib.setRevertOnFailure(true);
 
         // Trade 1: Buy 10 HYPE
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 1);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter1 = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
         assertGt(hypeAfter1, 0, "Should have HYPE after first buy");
 
         // Trade 2: Buy 20 more HYPE
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 20e8, false, 2);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 20e8, false, 2);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter2 = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
         assertGt(hypeAfter2, hypeAfter1, "Should have more HYPE after second buy");
 
         // Trade 3: Sell 15 HYPE
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, false, 0, 15e8, false, 3);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, false, _spotPx(HYPE_SPOT), 15e8, false, 3);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter3 = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
@@ -807,7 +808,7 @@ contract SpotTradingTest is Test {
         CoreSimulatorLib.setSpotPx(HYPE_SPOT, 2000); // $20
         uint64 usdcBefore1 = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 1);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 usdcAfter1 = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
@@ -817,7 +818,7 @@ contract SpotTradingTest is Test {
         CoreSimulatorLib.setSpotPx(HYPE_SPOT, 4000); // $40 (2x the price)
         uint64 usdcBefore2 = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
 
-        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, 1e18, 10e8, false, 2);
+        spotTrader.placeLimitOrder(HYPE_SPOT + 10000, true, _spotPx(HYPE_SPOT), 10e8, false, 2);
         CoreSimulatorLib.nextBlock();
 
         uint64 usdcAfter2 = PrecompileLib.spotBalance(address(spotTrader), USDC_TOKEN).total;
@@ -897,7 +898,7 @@ contract SpotTradingTest is Test {
 
         // Sell all 50 HYPE
         uint32 assetId = HYPE_SPOT + 10000;
-        spotTrader.placeLimitOrder(assetId, false, 0, 50e8, false, 1);
+        spotTrader.placeLimitOrder(assetId, false, _spotPx(HYPE_SPOT), 50e8, false, 1);
         CoreSimulatorLib.nextBlock();
 
         uint64 hypeAfter = PrecompileLib.spotBalance(address(spotTrader), HYPE_TOKEN).total;
@@ -905,5 +906,9 @@ contract SpotTradingTest is Test {
 
         assertEq(hypeAfter, 0, "Should have sold all HYPE");
         assertGt(usdcAfter, 0, "Should have received USDC");
+    }
+
+    function _spotPx(uint32 spotMarketId) internal view returns (uint64) {
+        return uint64(PrecompileLib.normalizedSpotPx(spotMarketId));
     }
 }

@@ -102,7 +102,7 @@ contract OfflineTest is Test {
         CoreSimulatorLib.setSpotPx(107, 40e6); // this represents a price of 40 USD per HYPE (represented with 8-szDecimals decimals)
 
         uint64 baseAmt = 100e8; // 100 HYPE
-        uint64 quoteAmt = 10000e8; // 10k USDC (or quote token)
+        uint64 limitPx = uint64(PrecompileLib.normalizedSpotPx(107));
 
         // Store balances BEFORE order
         uint256 balanceAsset150Before = PrecompileLib.spotBalance(address(spotTrader), 150).total;
@@ -111,9 +111,9 @@ contract OfflineTest is Test {
         console.log("=== BEFORE ORDER ===");
         console.log("Asset 150 balance:", balanceAsset150Before);
         console.log("Asset 0 balance:", balanceAsset0Before);
-        console.log("Order: BUY", baseAmt, "base at price", quoteAmt);
+        console.log("Order: BUY", baseAmt, "base at price", limitPx);
 
-        spotTrader.placeLimitOrder(10000 + 107, true, quoteAmt, baseAmt, false, 1);
+        spotTrader.placeLimitOrder(10000 + 107, true, limitPx, baseAmt, false, 1);
 
         CoreSimulatorLib.nextBlock();
 

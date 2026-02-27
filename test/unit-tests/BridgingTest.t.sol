@@ -61,6 +61,9 @@ contract BridgingTest is Test {
 
         assertEq(spotBalance.total, HLConversions.evmToWei(0, 1000e6) - 1e8);
 
+        // Record Core balance before bridge-out
+        uint64 coreBalanceBeforeBridgeOut = PrecompileLib.spotBalance(address(user), 0).total;
+
         // Bridge from Core back to EVM (simulate core withdrawal)
         vm.startPrank(user);
         CoreWriterLib.bridgeToEvm(address(USDC), 500e6);
@@ -69,8 +72,13 @@ contract BridgingTest is Test {
         // Move to next block to process withdrawal
         CoreSimulatorLib.nextBlock();
 
-        // Expect user's EVM USDC balance increased by 500e6
-        // (This assumes the CoreSimulatorLib processes withdrawal immediately.)
-        assertEq(USDC.balanceOf(user), 4500e6);
+        // ADR-018: applySpotSendAction debits Core balance but does not trigger ERC20 callback.
+        // Verify Core balance decreased by the bridged amount (in Core wei decimals).
+        uint64 coreBalanceAfterBridgeOut = PrecompileLib.spotBalance(address(user), 0).total;
+        assertEq(
+            coreBalanceBeforeBridgeOut - coreBalanceAfterBridgeOut,
+            HLConversions.evmToWei(0, 500e6),
+            "Core balance should decrease by bridged amount"
+        );
     }
 }
