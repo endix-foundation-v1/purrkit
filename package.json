@@ -1,10 +1,10 @@
 {
-  "name": "hyper-evm-toolkit",
+  "name": "purrkit",
   "version": "0.1.0",
-  "description": "Hyperliquid EVM testing toolkit — Solidity simulation (Level 1/2) + TypeScript CLOB engine (Level 3)",
+  "description": "PurrKit — Hyperliquid EVM testing toolkit: Solidity simulation (Level 1/2) + TypeScript CLOB engine (Level 3)",
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/endix-foundation-v1/hyper-evm-toolkit.git"
+    "url": "git+ssh://git@github.com/endix-foundation-v1/purrkit.git"
   },
   "license": "MIT",
   "type": "module",
@@ -28,6 +28,6 @@
     "solidity",
     "foundry",
     "clob",
-    "bridge"
+    "engine"
   ]
 }
