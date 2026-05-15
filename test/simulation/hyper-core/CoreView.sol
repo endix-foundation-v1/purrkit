@@ -73,7 +73,11 @@ contract CoreView is CoreState {
             return RealL1Read.spotBalance(account, token);
         }
 
-        return PrecompileLib.SpotBalance({total: _accounts[account].spot[token], entryNtl: 0, hold: 0});
+        return PrecompileLib.SpotBalance({
+            total: _accounts[account].spot[token],
+            entryNtl: 0,
+            hold: _accounts[account].holdBalance[token]
+        });
     }
 
     // Even if the HyperCore account is not created, the precompile returns 0 (it does not revert)
