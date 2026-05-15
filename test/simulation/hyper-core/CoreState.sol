@@ -44,6 +44,11 @@ contract CoreState is StdCheats {
     struct AccountData {
         bool activated;
         mapping(uint64 token => uint64 balance) spot;
+        // @dev `hold` portion of the spot balance — the amount locked in open orders.
+        //      HyperCore precompile semantics: spotBalance returns (total, hold) where
+        //      `available = total - hold`. Defaults to 0 for accounts set via the
+        //      plain `forceSpotBalance` helper; populated by `forceSpotBalanceWithHold`.
+        mapping(uint64 token => uint64 hold) holdBalance;
         mapping(address vault => PrecompileLib.UserVaultEquity) vaultEquity;
         uint64 staking; // undelegated staking balance
         EnumerableSet.AddressSet delegatedValidators;
@@ -369,6 +374,36 @@ contract CoreState is StdCheats {
         }
 
         _accounts[account].spot[token] = _wei;
+        // Plain `forceSpotBalance` always sets hold=0 — keeps the existing-helper
+        // behaviour unchanged. Use `forceSpotBalanceWithHold` for hold!=0 scenarios.
+        _accounts[account].holdBalance[token] = 0;
+    }
+
+    /// @notice Force a spot balance with a non-zero `hold` portion.
+    /// @dev Parallel to `forceSpotBalance` — sets `total` AND `hold` so the
+    ///      `spotBalance(account, token)` precompile read returns the full
+    ///      `(total, hold)` tuple per HyperCore semantics. The caller's contract
+    ///      computes `available = total - hold`. `hold` is a SUBSET of `total`
+    ///      (the amount locked in open orders), NOT additive — caller must pass
+    ///      `hold <= total`. Added for PR #236 Q10 hold!=0 test scenarios.
+    /// @param account The account whose spot balance is being forced.
+    /// @param token   The spot token index.
+    /// @param total   The full spot balance (Core wei, 8 decimals).
+    /// @param hold    The held portion (Core wei). Must satisfy `hold <= total`.
+    function forceSpotBalanceWithHold(address account, uint64 token, uint64 total, uint64 hold) public payable {
+        require(hold <= total, "forceSpotBalanceWithHold: hold > total");
+
+        if (_accounts[account].activated == false) {
+            forceAccountActivation(account);
+        }
+
+        if (_initializedSpotBalance[account][token] == false) {
+            registerTokenInfo(token);
+            _initializeAccountWithToken(account, token);
+        }
+
+        _accounts[account].spot[token] = total;
+        _accounts[account].holdBalance[token] = hold;
     }
 
     function forcePerpBalance(address account, uint64 usd) public payable {

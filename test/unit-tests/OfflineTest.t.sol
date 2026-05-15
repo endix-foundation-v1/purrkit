@@ -214,6 +214,33 @@ contract OfflineTest is Test {
         assertLt(balanceAsset0AfterExecution, balanceAsset0Before, "Quote asset should decrease after execution");
         assertGt(balanceAsset150AfterExecution, balanceAsset150Before, "Base asset should increase after execution");
     }
+
+    /// @notice `forceSpotBalanceWithHold` sets both `total` and `hold` so the
+    ///         `spotBalance` precompile read returns the full `(total, hold)`
+    ///         tuple. Verifies the helper added for PR #236 Q10 hold!=0 scenarios.
+    function test_offline_forceSpotBalanceWithHold_setsHoldPortion() public {
+        uint64 total = 1_000e8;
+        uint64 hold = 300e8;
+
+        CoreSimulatorLib.forceSpotBalanceWithHold(user, 0, total, hold);
+
+        PrecompileLib.SpotBalance memory bal = PrecompileLib.spotBalance(user, 0);
+        assertEq(bal.total, total, "total not set");
+        assertEq(bal.hold, hold, "hold not set");
+        // Canonical HyperCore sufficiency check: available = total - hold.
+        assertEq(bal.total - bal.hold, 700e8, "available (total - hold) mismatch");
+    }
+
+    /// @notice Regression-pin: the plain `forceSpotBalance` helper still yields
+    ///         `hold == 0`. The new `holdBalance` mapping must not leak a non-zero
+    ///         hold into accounts set via the original helper.
+    function test_offline_forceSpotBalance_holdRemainsZero() public {
+        CoreSimulatorLib.forceSpotBalance(user, 0, 500e8);
+
+        PrecompileLib.SpotBalance memory bal = PrecompileLib.spotBalance(user, 0);
+        assertEq(bal.total, 500e8, "total not set");
+        assertEq(bal.hold, 0, "hold must remain 0 for plain forceSpotBalance");
+    }
 }
 
 contract SpotTrader {

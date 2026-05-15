@@ -1047,6 +1047,14 @@ library CoreSimulatorLib {
         hyperCore.forceSpotBalance(account, token, _wei);
     }
 
+    /// @notice Force a spot balance with a non-zero `hold` portion.
+    /// @dev See `CoreState.forceSpotBalanceWithHold`. `hold` is a subset of
+    ///      `total` (locked in open orders); caller must pass `hold <= total`.
+    ///      Added for PR #236 Q10 hold!=0 test scenarios.
+    function forceSpotBalanceWithHold(address account, uint64 token, uint64 total, uint64 hold) internal {
+        hyperCore.forceSpotBalanceWithHold(account, token, total, hold);
+    }
+
     function forcePerpBalance(address account, uint64 usd) internal {
         hyperCore.forcePerpBalance(account, usd);
     }
