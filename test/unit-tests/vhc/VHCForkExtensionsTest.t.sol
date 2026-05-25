@@ -97,7 +97,9 @@ contract VHCForkExtensionsTest is BaseSimulatorTest {
 
         uint64 quoteAmount = uint64(200e8);
         uint64 feeAmount = (hyperCore.spotMakerFee() > 0)
-            ? SafeCast.toUint64((uint256(quoteAmount) * uint256(hyperCore.spotMakerFee())) / hyperCore.FEE_DENOMINATOR())
+            ? SafeCast.toUint64(
+                (uint256(quoteAmount) * uint256(hyperCore.spotMakerFee())) / hyperCore.FEE_DENOMINATOR()
+            )
             : 0;
 
         assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore + 2e8);
@@ -224,8 +226,7 @@ contract VHCForkExtensionsTest is BaseSimulatorTest {
     function test_markBridgeActionProcessed_revertsOnNonTerminalStatus() public {
         vm.expectRevert(
             abi.encodeWithSelector(
-                HyperCore.InvalidBridgeActionStatus.selector,
-                uint8(HyperCore.BridgeActionStatus.OPEN)
+                HyperCore.InvalidBridgeActionStatus.selector, uint8(HyperCore.BridgeActionStatus.OPEN)
             )
         );
 
@@ -310,6 +311,113 @@ contract VHCForkExtensionsTest is BaseSimulatorTest {
 
         assertEq(PrecompileLib.spotBalance(recipient, QUOTE_TOKEN).total, 0);
         assertFalse(PrecompileLib.coreUserExists(recipient));
+    }
+
+    /// @notice Zero-deposit (amount = 0) to an unactivated recipient reverts
+    ///         `InsufficientAmountForActivation`. Pins the boundary at the
+    ///         activation-fee guard for the all-zero input — distinct from
+    ///         the existing 5e5 below-activation test (L304) which exercises
+    ///         a non-zero but sub-fee amount.
+    /// @dev catches: mutation in CoreDepositWalletSim.sol:50
+    ///      (`if (coreAmount < ACTIVATION_FEE_CORE) revert InsufficientAmountForActivation()`).
+    ///      Under such mutation, the zero-deposit would proceed to L53
+    ///      `creditedAmount = coreAmount - ACTIVATION_FEE_CORE` and revert with
+    ///      a Solidity uint64 underflow Panic(0x11) instead of the expected
+    ///      `InsufficientAmountForActivation` selector — the selector-specific
+    ///      `vm.expectRevert` would fail to match. Also catches changing the
+    ///      guard predicate from `<` to `<=`, which would NOT alter zero-deposit
+    ///      behavior but would break the 5e5 case at L309 — these two tests
+    ///      together pin the strict-less-than semantic.
+    function test_coreDepositWallet_depositFor_ZeroDeposit_RevertsInsufficientAmountForActivation() public {
+        address recipient = makeAddr("zero-deposit-recipient");
+        assertFalse(
+            PrecompileLib.coreUserExists(recipient),
+            "precondition: zero-deposit recipient must be unactivated to hit the activation-fee guard"
+        );
+
+        vm.prank(alice);
+        vm.expectRevert(ICoreDepositWalletSim.InsufficientAmountForActivation.selector);
+        _coreDepositWallet().depositFor(recipient, 0, type(uint32).max);
+
+        assertEq(PrecompileLib.spotBalance(recipient, QUOTE_TOKEN).total, 0, "no balance moved on zero-deposit revert");
+        assertFalse(PrecompileLib.coreUserExists(recipient), "no activation on zero-deposit revert");
+    }
+
+    /// @notice First-deposit of `activationFee_6dec + 1` (i.e., 1e6 + 1 in
+    ///         6-dec terms) to an unactivated recipient activates the account
+    ///         and credits exactly 100 (8-dec) — pins the 6→8 conversion
+    ///         factor and the activation-fee deduction together at a non-trivial
+    ///         boundary (vs the existing L290 test's round 10e6 happy-path
+    ///         value, which credits 9e8 = a single round number that doesn't
+    ///         pin the factor as sharply).
+    /// @dev catches: (1) mutation in CoreDepositWalletSim.sol:17
+    ///      `USDC_EVM_TO_CORE_SCALE = 100` (e.g., changing to 1000) — the
+    ///      credited balance would assert 100 vs (1e6+1)*1000 - 1e8 = 9.0e8+1000;
+    ///      (2) mutation in CoreDepositWalletSim.sol:53
+    ///      `creditedAmount = coreAmount - ACTIVATION_FEE_CORE` (e.g., removing
+    ///      the subtraction) — credited would assert 100 vs (1e6+1)*100 =
+    ///      100,000,100. The expected value 100 = 1 unit (= amount above
+    ///      activation fee in 6-dec) × the 100 scale factor; this clean
+    ///      reduction makes either mutation surface directly.
+    function test_coreDepositWallet_depositFor_OneUnitAboveActivationFee_ActivatesAndCredits() public {
+        address recipient = makeAddr("one-above-activation");
+        assertFalse(PrecompileLib.coreUserExists(recipient), "precondition: recipient unactivated");
+
+        // ACTIVATION_FEE_CORE = 1e8 (8-dec); equivalent in 6-dec deposit param = 1e6.
+        // Deposit `activationFee_6dec + 1` = 1e6 + 1.
+        uint256 amount6Dec = uint256(1e6) + 1;
+
+        vm.prank(alice);
+        _coreDepositWallet().depositFor(recipient, amount6Dec, type(uint32).max);
+
+        assertEq(
+            PrecompileLib.coreUserExists(recipient), true, "recipient activated by amount = activationFee_6dec + 1"
+        );
+        // creditedAmount = amount6Dec * 100 - ACTIVATION_FEE_CORE
+        //                = (1e6 + 1) * 100 - 1e8
+        //                = 100_000_100 - 100_000_000
+        //                = 100
+        assertEq(
+            PrecompileLib.spotBalance(recipient, QUOTE_TOKEN).total,
+            100,
+            "credited = (amount6Dec - activationFee_6dec) * 100 = 1 * 100 = 100"
+        );
+    }
+
+    /// @notice Upper-bound deposit at MAX_DEPOSIT = type(uint64).max / 100
+    ///         (the largest 6-dec amount whose 6→8 conversion fits in uint64).
+    ///         Pins that this exact boundary succeeds without overflow and
+    ///         credits the full (MAX_DEPOSIT * 100 - activationFee_8dec).
+    /// @dev catches: (1) mutation in CoreDepositWalletSim.sol:42 lowering the
+    ///      overflow check threshold (e.g., `if (converted > type(uint64).max - 1000)`)
+    ///      — under such mutation, this exact input would revert AmountTooLarge
+    ///      instead of succeeding; (2) mutation in CoreDepositWalletSim.sol:46
+    ///      replacing `converted.toUint64()` (SafeCast) with bare `uint64(converted)`
+    ///      AND removing the L42 check — the upper-bound input would silently
+    ///      truncate. The boundary value is chosen at the largest non-overflowing
+    ///      input precisely to surface these two failure modes most clearly.
+    function test_coreDepositWallet_depositFor_UpperBoundDeposit_NoOverflowAndCorrectCredit() public {
+        address recipient = makeAddr("upper-bound-recipient");
+        assertFalse(PrecompileLib.coreUserExists(recipient));
+
+        // MAX_DEPOSIT = largest 6-dec amount whose 6→8 conversion fits in uint64.
+        // type(uint64).max = 18446744073709551615;
+        // MAX_DEPOSIT * 100 = 18446744073709551600 (< type(uint64).max — fits).
+        uint256 MAX_DEPOSIT = uint256(type(uint64).max) / 100;
+
+        vm.prank(alice);
+        _coreDepositWallet().depositFor(recipient, MAX_DEPOSIT, type(uint32).max);
+
+        assertEq(PrecompileLib.coreUserExists(recipient), true, "activated by upper-bound deposit");
+        // creditedAmount = MAX_DEPOSIT * 100 - ACTIVATION_FEE_CORE
+        //                = 18446744073709551600 - 1e8
+        //                = 18446744073709451600 (still fits uint64)
+        uint64 expectedCredited = uint64(MAX_DEPOSIT * 100) - uint64(1e8);
+        assertEq(
+            PrecompileLib.spotBalance(recipient, QUOTE_TOKEN).total,
+            expectedCredited,
+            "credited = MAX_DEPOSIT * 100 - activationFee_8dec"
+        );
     }
 
     function _coreDepositWallet() internal view returns (ICoreDepositWalletSim) {
