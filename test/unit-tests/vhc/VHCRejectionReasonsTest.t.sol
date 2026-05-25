@@ -121,7 +121,9 @@ contract VHCRejectionReasonsTest is BaseSimulatorTest {
         assertEq(
             PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore, "base balance moved on UNSUPPORTED terminal"
         );
-        assertTrue(hyperCore.processedActions(action.actionId), "processedActions[id] not set on UNSUPPORTED terminal");
+        assertEq(
+            hyperCore.processedActions(action.actionId), true, "processedActions[id] not set on UNSUPPORTED terminal"
+        );
 
         _assertOutcome(cloid, status, reason, action.l1Block);
 
@@ -184,7 +186,7 @@ contract VHCRejectionReasonsTest is BaseSimulatorTest {
 
         assertEq(PrecompileLib.withdrawable(alice), perpBalBefore, "perp balance moved on UNSUPPORTED");
         assertEq(PrecompileLib.position(alice, PERP_INDEX).szi, posBefore, "perp position changed on UNSUPPORTED");
-        assertTrue(hyperCore.processedActions(action.actionId), "processedActions[id] not set on UNSUPPORTED");
+        assertEq(hyperCore.processedActions(action.actionId), true, "processedActions[id] not set on UNSUPPORTED");
 
         _assertOutcome(cloid, status, reason, action.l1Block);
 
@@ -204,7 +206,7 @@ contract VHCRejectionReasonsTest is BaseSimulatorTest {
 
         assertEq(PrecompileLib.withdrawable(alice), perpBalBefore, "perp balance moved on perp REJECTED");
         assertEq(PrecompileLib.position(alice, PERP_INDEX).szi, posBefore, "perp position changed on perp REJECTED");
-        assertTrue(hyperCore.processedActions(action.actionId), "processedActions[id] not set on perp REJECTED");
+        assertEq(hyperCore.processedActions(action.actionId), true, "processedActions[id] not set on perp REJECTED");
 
         _assertOutcome(cloid, uint8(HyperCore.BridgeActionStatus.REJECTED), reason, action.l1Block);
 
@@ -236,7 +238,7 @@ contract VHCRejectionReasonsTest is BaseSimulatorTest {
 
         assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, quoteBefore, "quote balance moved on REJECTED");
         assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, baseBefore, "base balance moved on REJECTED");
-        assertTrue(hyperCore.processedActions(action.actionId), "processedActions[id] not set on REJECTED");
+        assertEq(hyperCore.processedActions(action.actionId), true, "processedActions[id] not set on REJECTED");
 
         _assertOutcome(cloid, uint8(HyperCore.BridgeActionStatus.REJECTED), reason, action.l1Block);
 
