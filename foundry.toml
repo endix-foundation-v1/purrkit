@@ -7,6 +7,15 @@ libs = ["lib"]
 optimizer = true
 optimizer_runs = 200
 
+# Heavier fuzz / invariant config for the pre-PR / per-audit-round gate.
+# Mirrors Endix-side `.claude/rules/tests.md §6` ci-profile values
+# (1000 fuzz / 256 invariant / 25 depth). Default profile keeps the lighter
+# 256/64/15 for fast iteration. Added for #90 R1B1 I-1 to enable F2
+# heavy-config invariant verification.
+[profile.ci]
+fuzz = { runs = 1000 }
+invariant = { runs = 256, depth = 25 }
+
 [rpc_endpoints]
 hyperliquid = "https://rpc.hyperliquid.xyz/evm"
 testnet = "https://rpc.hyperliquid-testnet.xyz/evm"
