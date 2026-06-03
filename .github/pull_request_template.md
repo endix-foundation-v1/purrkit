@@ -17,9 +17,6 @@ Closes #
 
 - [ ] `forge fmt --check` passes
 - [ ] `forge test -vvv` passes
-- [ ] `npm run lint --workspace=bridge` passes
-- [ ] `npm run typecheck --workspace=bridge` passes
-- [ ] `npm run test --workspace=bridge` passes
 
 ## Simulation Fidelity Checklist (for VHC/Core simulation changes)
 
