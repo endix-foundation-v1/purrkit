@@ -1239,11 +1239,13 @@ library CoreSimulatorLib {
     }
 
     function isForkActive() internal view returns (bool) {
-        try vm.activeFork() returns (uint256) {
-            return true; // Fork is active
-        } catch {
-            return false; // No fork active
-        }
+        // Raw anvil has no cheatcode VM at 0x7109: the staticcall succeeds with EMPTY
+        // returndata. The prior `try vm.activeFork() returns (uint256)` reverted UNCAUGHT
+        // because the success-path uint256 decode of empty data is not caught by `catch`.
+        // Guard on returndata length instead of relying on a revert.
+        (bool ok, bytes memory d) = address(vm).staticcall(abi.encodeWithSignature("activeFork()"));
+        if (!ok || d.length < 32) return false;
+        return true;
     }
 }
 
