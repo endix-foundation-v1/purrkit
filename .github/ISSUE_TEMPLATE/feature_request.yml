@@ -38,6 +38,6 @@ body:
     id: impact
     attributes:
       label: Scope and impact
-      description: Affected area (Solidity libs, VHC simulation, TS bridge, docs)
+      description: Affected area (Solidity libs, VHC simulation, docs)
     validations:
       required: true
