@@ -102,6 +102,38 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
         assertEq(status, NONE, "with the lock off, no REJECTED outcome is recorded (gate is opt-in)");
     }
 
+    /// @notice The lock includes taker-fee headroom: a BUY funded for only the bare cost is rejected.
+    function test_placementLock_feeHeadroom_rejectsBareCost() public {
+        CoreSimulatorLib.setPlacementLockEnabled(true);
+        CoreSimulatorLib.setSpotMakerFee(10000); // 1% — headroom is material
+        // bare cost = SZ*PRICE_100/1e8 = 2e9 ($20); with 1% fee the lock needs 2.02e9.
+        CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 2e9); // exactly the bare cost, no fee headroom
+        CoreSimulatorLib.forceSpotBalance(alice, BASE_TOKEN, 0);
+
+        _placeIocBuy(PRICE_100, SZ, 5);
+        CoreSimulatorLib.nextBlock();
+
+        assertEq(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, 0, "must not fill: fee headroom uncovered");
+        (uint8 status, uint8 reason,,,) = hyperCore.getOrderOutcome(5);
+        assertEq(status, REJECTED, "fee-headroom shortfall must REJECT at placement (not fill-revert)");
+        assertEq(reason, REASON_INSUFFICIENT, "reason INSUFFICIENT_BALANCE");
+    }
+
+    /// @notice A funded SELL fills: base decreases, USDC credited (catches an always-reject-SELL mutation).
+    function test_placementLock_sufficientBase_sellFills() public {
+        CoreSimulatorLib.setPlacementLockEnabled(true);
+        CoreSimulatorLib.forceSpotBalance(alice, BASE_TOKEN, 1_000_000e8);
+        CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 0);
+
+        _placeIocSell(PRICE_100, SZ, 6);
+        CoreSimulatorLib.nextBlock();
+
+        assertLt(PrecompileLib.spotBalance(alice, BASE_TOKEN).total, 1_000_000e8, "funded SELL must execute");
+        assertGt(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, 0, "SELL proceeds credited as USDC");
+        (uint8 status,,,,) = hyperCore.getOrderOutcome(6);
+        assertEq(status, FILLED, "funded SELL must settle FILLED");
+    }
+
     /*//////////////////////////////////////////////////////////////
                                 HELPERS
     //////////////////////////////////////////////////////////////*/

@@ -397,6 +397,11 @@ contract HyperCore is CoreExecution {
         uint64 baseToken = info.tokens[0];
         uint64 quoteToken = info.tokens[1];
 
+        // Initialize both balances so the read and the USDC credit are not masked by a fork-mode
+        // fall-through to RealL1Read (mirrors forceSpotBalance / applyBridgeActionResult).
+        _ensureAccountWithToken(account, baseToken);
+        _ensureAccountWithToken(account, quoteToken);
+
         PrecompileLib.TokenInfo memory baseInfo = _tokens[baseToken];
         uint64 bal = _accounts[account].spot[baseToken];
         if (bal == 0) return;

@@ -83,6 +83,27 @@ contract VHCDustSweepTest is BaseSimulatorTest {
         assertEq(PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total, 0, "no sweep when notional exceeds $1");
     }
 
+    /// @notice The swept proceeds are credited net of the spot fee (exercises the fee branch).
+    function test_dustSweep_creditsProceedsNetOfSpotFee() public {
+        CoreSimulatorLib.setSpotMakerFee(400); // 0.04%
+        uint64 dustBal = 5e5;
+        CoreSimulatorLib.forceSpotBalance(alice, DUST_TOKEN, dustBal);
+        CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 0);
+
+        uint64 notional = _marketValue(dustBal);
+        uint64 fee = ((uint256(notional) * 400) / 1e6).toUint64();
+        assertGt(fee, 0, "fee must be non-zero so this case exercises the fee branch");
+
+        CoreSimulatorLib.sweepDust(alice, DUST_SPOT);
+
+        assertEq(PrecompileLib.spotBalance(alice, DUST_TOKEN).total, 0, "dust burned");
+        assertEq(
+            PrecompileLib.spotBalance(alice, QUOTE_TOKEN).total,
+            notional - fee,
+            "proceeds must be credited net of the spot fee"
+        );
+    }
+
     /*//////////////////////////////////////////////////////////////
                                 HELPERS
     //////////////////////////////////////////////////////////////*/

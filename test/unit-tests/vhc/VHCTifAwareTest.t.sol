@@ -81,6 +81,21 @@ contract VHCTifAwareTest is BaseSimulatorTest {
         );
     }
 
+    /// @notice The normal path: a crossing IOC fills immediately (the change must not break this).
+    function test_tifAware_iocCrossing_fillsImmediately() public {
+        _setSpotPxNormalized(PRICE_95); // spot 95; buy @100 crosses
+        uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
+
+        _placeBuy(HLConstants.LIMIT_ORDER_TIF_IOC, PRICE_100, 1e8, 3);
+        CoreSimulatorLib.nextBlock();
+
+        assertGt(
+            PrecompileLib.spotBalance(alice, BASE_TOKEN).total,
+            baseBefore,
+            "a crossing IOC must fill immediately"
+        );
+    }
+
     /*//////////////////////////////////////////////////////////////
                                 HELPERS
     //////////////////////////////////////////////////////////////*/

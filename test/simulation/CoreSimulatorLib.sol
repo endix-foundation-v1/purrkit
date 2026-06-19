@@ -366,8 +366,12 @@ library CoreSimulatorLib {
 
     /// @dev True when an opt-in placement-lock scenario should reject this spot order because the sender
     ///      cannot fund it at placement: a BUY needs available quote >= `qty*limitPx` (+ taker-fee
-    ///      headroom); a SELL needs available base >= the base size. `available = total - hold`. Returns
-    ///      false on a missing market lookup. Non-view: `readSpotBalance` may fall through to RealL1Read.
+    ///      headroom); a SELL needs available base >= the order size `sz`. `available = total - hold`.
+    ///      Returns false on a missing market lookup. Non-view: `readSpotBalance` may fall through to
+    ///      RealL1Read.
+    /// @dev SELL uses the 8-dec `sz` (NOT a weiDecimals-scaled amount) because the bridge fill debits
+    ///      `filledAmount == sz` unscaled from `spot[baseToken]` (`_tryPrepareBridgeAmounts`); this keeps
+    ///      the lock faithful to the fill at any `weiDecimals`.
     function _isPlacementRejected(address sender, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz)
         private
         returns (bool)
@@ -384,7 +388,7 @@ library CoreSimulatorLib {
             }
             return _availableSpot(sender, sti.quoteToken) < required;
         }
-        return _availableSpot(sender, sti.baseToken) < _scale(sz, 8, sti.baseWeiDecimals);
+        return _availableSpot(sender, sti.baseToken) < sz;
     }
 
     /// @dev Available spot balance for an account/token: `total - hold` (0 if hold exceeds total).
