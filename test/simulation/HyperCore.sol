@@ -371,6 +371,47 @@ contract HyperCore is CoreExecution {
         setSpotPx(spotIndex, price);
     }
 
+    /// @notice Offline model of HyperCore's per-account dust sweep.
+    /// @dev Driver-invoked (like `nextBlock`). If `account`'s balance of the market's base token is
+    ///      below one lot (`10^(weiDec-szDec)`) AND worth <= $1 at the current spot price, it is
+    ///      market-sold: the holder is credited the USDC value (minus the spot fee) and the sub-lot
+    ///      remainder is burned (zeroed). A no-op when the balance is not dust.
+    ///
+    ///      Reproduces only the per-account balance effect. The cross-user aggregation, weighted USDC
+    ///      redistribution, the exact 00:00-UTC schedule, and the one-sided-book skip are live-chain
+    ///      (testnet) residuals, intentionally not modelled (purrkit sim-fidelity #431, dust scope).
+    /// @param account       The account whose dust is being swept.
+    /// @param spotMarketId  The base/USDC spot market identifying the dust token + its price.
+    function sweepDust(address account, uint32 spotMarketId) external {
+        PrecompileLib.SpotInfo memory info = readSpotInfo(spotMarketId);
+        uint64 baseToken = info.tokens[0];
+        uint64 quoteToken = info.tokens[1];
+
+        PrecompileLib.TokenInfo memory baseInfo = _tokens[baseToken];
+        uint64 bal = _accounts[account].spot[baseToken];
+        if (bal == 0) return;
+
+        // One lot, in base-token wei. Tokens always satisfy weiDecimals >= szDecimals.
+        uint64 lot = uint64(10) ** uint8(baseInfo.weiDecimals - baseInfo.szDecimals);
+
+        // Market value of the balance, in quote (USDC) wei — mirrors the spot-sell quote math.
+        uint64 size = scale(bal, baseInfo.weiDecimals, 8);
+        uint64 normalizedPx = readSpotPx(spotMarketId) * SafeCast.toUint64(10 ** baseInfo.szDecimals);
+        uint64 notional = SafeCast.toUint64((uint256(size) * uint256(normalizedPx)) / 1e8);
+
+        // Dust = below one lot AND worth <= $1 (1e8 quote wei). Otherwise leave it untouched.
+        if (bal >= lot || notional > 1e8) return;
+
+        uint64 proceeds = notional;
+        if (spotMakerFee > 0) {
+            uint64 fee = SafeCast.toUint64((uint256(notional) * uint256(spotMakerFee)) / FEE_DENOMINATOR);
+            proceeds = notional > fee ? notional - fee : 0;
+        }
+
+        _accounts[account].spot[baseToken] = 0; // burn the sub-lot remainder
+        _accounts[account].spot[quoteToken] += proceeds; // credit the swept value as USDC
+    }
+
     function getSpotInfo(uint32 index) external returns (PrecompileLib.SpotInfo memory) {
         return readSpotInfo(index);
     }

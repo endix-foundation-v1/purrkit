@@ -1095,6 +1095,12 @@ library CoreSimulatorLib {
         hyperCore.setSpotPx(spotMarketId, priceDiffBps, isIncrease);
     }
 
+    /// @notice Sweep an account's sub-lot, sub-$1 dust of the market's base token into USDC.
+    /// @dev See `HyperCore.sweepDust`. Driver-invoked; a no-op when the balance is not dust.
+    function sweepDust(address account, uint32 spotMarketId) internal {
+        hyperCore.sweepDust(account, spotMarketId);
+    }
+
     function setVaultMultiplier(address vault, uint64 multiplier) internal {
         hyperCore.setVaultMultiplier(vault, multiplier);
     }
