@@ -309,6 +309,18 @@ library CoreSimulatorLib {
             return (true, true);
         }
 
+        // Opt-in placement lock (§4.1 / GAP-16): reject an order the account can't fund at placement.
+        if (hyperCore.placementLockEnabled() && _isPlacementRejected(action.sender, spotMarketId, isBuy, limitPx, sz)) {
+            hyperCore.markBridgeActionProcessed(
+                action.actionId,
+                uint8(HyperCore.BridgeActionStatus.REJECTED),
+                uint8(HyperCore.BridgeReasonCode.INSUFFICIENT_BALANCE),
+                action.l1Block,
+                cloid
+            );
+            return (true, true);
+        }
+
         DeferredSpotOrder memory order = DeferredSpotOrder({
             actionId: action.actionId,
             sender: action.sender,
@@ -350,6 +362,35 @@ library CoreSimulatorLib {
         }
         uint64 notional = SafeCast.toUint64((uint256(sz) * uint256(limitPx)) / 1e8);
         return notional < 1e9; // $10 minimum (USDC, 8 decimals)
+    }
+
+    /// @dev True when an opt-in placement-lock scenario should reject this spot order because the sender
+    ///      cannot fund it at placement: a BUY needs available quote >= `qty*limitPx` (+ taker-fee
+    ///      headroom); a SELL needs available base >= the base size. `available = total - hold`. Returns
+    ///      false on a missing market lookup. Non-view: `readSpotBalance` may fall through to RealL1Read.
+    function _isPlacementRejected(address sender, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz)
+        private
+        returns (bool)
+    {
+        (bool ok, SpotTokenInfo memory sti) = _tryReadSpotAndBaseTokenInfo(spotMarketId);
+        if (!ok) {
+            return false;
+        }
+        if (isBuy) {
+            uint64 required = SafeCast.toUint64((uint256(sz) * uint256(limitPx)) / 1e8);
+            uint16 fee = hyperCore.spotMakerFee();
+            if (fee > 0) {
+                required += SafeCast.toUint64((uint256(required) * uint256(fee)) / hyperCore.FEE_DENOMINATOR());
+            }
+            return _availableSpot(sender, sti.quoteToken) < required;
+        }
+        return _availableSpot(sender, sti.baseToken) < _scale(sz, 8, sti.baseWeiDecimals);
+    }
+
+    /// @dev Available spot balance for an account/token: `total - hold` (0 if hold exceeds total).
+    function _availableSpot(address account, uint64 token) private returns (uint64) {
+        PrecompileLib.SpotBalance memory bal = hyperCore.readSpotBalance(account, token);
+        return bal.total > bal.hold ? bal.total - bal.hold : 0;
     }
 
     function _tryApplyPerpLimitOrderAction(CoreWriterSim.QueuedAction memory action)
@@ -1135,6 +1176,12 @@ library CoreSimulatorLib {
     /// @dev See `HyperCore.lotRejectEnabled`. Default off; enable per-scenario to test order validity.
     function setLotRejectEnabled(bool enabled) internal {
         hyperCore.setLotRejectEnabled(enabled);
+    }
+
+    /// @notice Enable/disable opt-in placement-lock rejection on the spot order path.
+    /// @dev See `HyperCore.placementLockEnabled`. Default off; enable to test reserve/funding adequacy.
+    function setPlacementLockEnabled(bool enabled) internal {
+        hyperCore.setPlacementLockEnabled(enabled);
     }
 
     function setVaultMultiplier(address vault, uint64 multiplier) internal {

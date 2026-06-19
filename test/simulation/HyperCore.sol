@@ -59,6 +59,11 @@ contract HyperCore is CoreExecution {
     ///         HyperCore never auto-rounds. Default false ⇒ existing consumers see unchanged behaviour.
     bool public lotRejectEnabled;
 
+    /// @notice Opt-in fidelity flag. When true, an order is rejected at placement if the available
+    ///         balance can't cover its lock — `qty*limitPx` (+ taker-fee headroom) for a BUY, the base
+    ///         size for a SELL — mirroring HyperCore's placement-time reservation. Default false.
+    bool public placementLockEnabled;
+
     event BridgeActionApplied(
         uint64 indexed actionId,
         address indexed sender,
@@ -420,6 +425,11 @@ contract HyperCore is CoreExecution {
     /// @notice Enable/disable opt-in lot + min-notional rejection on the spot order path. Default off.
     function setLotRejectEnabled(bool enabled) external {
         lotRejectEnabled = enabled;
+    }
+
+    /// @notice Enable/disable opt-in placement-lock rejection on the spot order path. Default off.
+    function setPlacementLockEnabled(bool enabled) external {
+        placementLockEnabled = enabled;
     }
 
     function getSpotInfo(uint32 index) external returns (PrecompileLib.SpotInfo memory) {
