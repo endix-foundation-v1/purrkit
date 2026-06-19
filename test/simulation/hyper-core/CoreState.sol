@@ -27,7 +27,10 @@ contract CoreState is StdCheats {
     uint64 public constant USDC_TOKEN_INDEX = 0;
     uint256 public constant FEE_DENOMINATOR = 1e6;
 
-    // Default taker fees for simulator-controlled spot/perp trades (100% = 1e6)
+    // Single effective spot/perp fee applied to every simulated fill (FEE_DENOMINATOR = 1e6 = 100%).
+    // There is NO maker/taker split — the "maker"-named field IS the one effective rate. Endix submits
+    // IOC (taker) orders, so set it to the published taker rate (via setSpotMakerFee) for taker-fee
+    // fidelity. A future maker/taker distinction would add a separate spotTakerFee; out of scope today.
     uint16 public spotMakerFee;
     uint16 public perpMakerFee;
 
@@ -183,6 +186,9 @@ contract CoreState is StdCheats {
         useRealL1Read = _useRealL1Read;
     }
 
+    /// @notice Set the single effective spot fee, in bps of FEE_DENOMINATOR, applied to every fill.
+    /// @dev Endix orders are always IOC (taker), so pass the published taker rate for taker-fee
+    ///      fidelity. The field is named "maker" for historical reasons; there is no separate rate.
     function setSpotMakerFee(uint16 bps) public {
         require(bps <= FEE_DENOMINATOR, "fee too high");
         spotMakerFee = bps;

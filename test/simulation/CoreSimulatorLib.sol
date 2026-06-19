@@ -228,8 +228,8 @@ library CoreSimulatorLib {
      * @notice Drains queued ring-buffer actions and auto-applies them via ADR-018 routing.
      * @dev Spot limit orders route through `applyBridgeActionResult(FILLED)` with market
      *      execution price. Spot sends route through `applySpotSendAction()`. Perp limit
-     *      orders route through a dedicated bridge extension point that currently forwards to
-     *      `executeRawAction()`. Everything else (vaults, staking, delegation) falls back to
+     *      orders route through `applyPerpBridgeActionResult()`, mirroring the spot bridge path.
+     *      Everything else (vaults, staking, delegation) falls back to
      *      `executeRawAction()`.
      * @param expectRevert If true, treat execution failures as soft failures instead of revert.
      * @return anyFail True when any queued action execution fails.
