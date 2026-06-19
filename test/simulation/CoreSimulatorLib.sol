@@ -290,7 +290,7 @@ library CoreSimulatorLib {
         private
         returns (bool handled, bool success)
     {
-        (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz, uint128 cloid) =
+        (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz, uint8 tif, uint128 cloid) =
             _decodeSpotLimitOrderPayload(action.payload);
         if (!decoded) {
             return (false, false);
@@ -309,7 +309,13 @@ library CoreSimulatorLib {
 
         (bool canExecuteNow, bool routeSuccess) = _tryExecuteDeferredSpotOrder(order);
         if (!canExecuteNow) {
-            _deferOrder(order);
+            // TIF-aware (purrkit tif Change 1): a non-crossing IOC order is immediate-or-cancel —
+            // it never rests, so it is dropped (cancelled) rather than deferred. GTC/ALO orders
+            // rest (defer) and re-check on later blocks, as before. Only IOC behaviour changes;
+            // Endix submits IOC, so this removes the false "resting IOC fills later" footgun.
+            if (tif != HLConstants.LIMIT_ORDER_TIF_IOC) {
+                _deferOrder(order);
+            }
             return (true, true);
         }
 
@@ -529,22 +535,24 @@ library CoreSimulatorLib {
     function _decodeSpotLimitOrderPayload(bytes memory payload)
         private
         pure
-        returns (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz, uint128 cloid)
+        returns (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz, uint8 tif, uint128 cloid)
     {
         if (payload.length != 224) {
-            return (false, 0, false, 0, 0, 0);
+            return (false, 0, false, 0, 0, 0, 0);
         }
 
         uint32 asset;
-        (asset, isBuy, limitPx, sz,,, cloid) = abi.decode(payload, (uint32, bool, uint64, uint64, bool, uint8, uint128));
+        // `tif` (time-in-force) is now captured so the auto-apply path can honour IOC
+        // semantics; `reduceOnly` (the field before tif) remains unused for spot.
+        (asset, isBuy, limitPx, sz,, tif, cloid) = abi.decode(payload, (uint32, bool, uint64, uint64, bool, uint8, uint128));
 
         bool isSpotAsset = asset >= 1e4 && asset < 1e5;
         if (!isSpotAsset || sz == 0) {
-            return (false, 0, false, 0, 0, 0);
+            return (false, 0, false, 0, 0, 0, 0);
         }
 
         spotMarketId = asset - 10000;
-        return (true, spotMarketId, isBuy, limitPx, sz, cloid);
+        return (true, spotMarketId, isBuy, limitPx, sz, tif, cloid);
     }
 
     function _decodePerpLimitOrderPayload(bytes memory payload)
@@ -959,7 +967,7 @@ library CoreSimulatorLib {
     {
         require(action.kind == HLConstants.LIMIT_ORDER_ACTION, "invalid action kind");
 
-        (bool decoded, uint32 spotMarketId, bool isBuy,, uint64 sz, uint128 cloid) =
+        (bool decoded, uint32 spotMarketId, bool isBuy,, uint64 sz,, uint128 cloid) =
             _decodeSpotLimitOrderPayload(action.payload);
         require(decoded, "invalid spot order payload");
 
