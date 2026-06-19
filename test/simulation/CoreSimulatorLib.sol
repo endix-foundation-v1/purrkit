@@ -296,6 +296,19 @@ library CoreSimulatorLib {
             return (false, false);
         }
 
+        // Opt-in submit-time validity gate (§4.2): reject an unaligned / sub-$10 spot order outright
+        // (real HyperCore never auto-rounds). Default off ⇒ existing consumers see no change.
+        if (hyperCore.lotRejectEnabled() && _isLotRejected(spotMarketId, limitPx, sz)) {
+            hyperCore.markBridgeActionProcessed(
+                action.actionId,
+                uint8(HyperCore.BridgeActionStatus.REJECTED),
+                uint8(HyperCore.BridgeReasonCode.INVALID_ACTION),
+                action.l1Block,
+                cloid
+            );
+            return (true, true);
+        }
+
         DeferredSpotOrder memory order = DeferredSpotOrder({
             actionId: action.actionId,
             sender: action.sender,
@@ -320,6 +333,23 @@ library CoreSimulatorLib {
         }
 
         return (true, routeSuccess);
+    }
+
+    /// @dev True when an opt-in lot-rejection scenario should reject this spot order: its size is not
+    ///      lot-aligned (a multiple of `10^(8-szDec)` in 8-dec size units) or its notional (`sz*limitPx`)
+    ///      is below the $10 minimum. Returns false when market metadata is unavailable — never
+    ///      synthesises a rejection from a missing lookup.
+    function _isLotRejected(uint32 spotMarketId, uint64 limitPx, uint64 sz) private view returns (bool) {
+        (bool ok, SpotTokenInfo memory sti) = _tryReadSpotAndBaseTokenInfo(spotMarketId);
+        if (!ok) {
+            return false;
+        }
+        uint64 lotSz = uint64(10) ** uint8(8 - sti.baseSzDecimals);
+        if (sz % lotSz != 0) {
+            return true;
+        }
+        uint64 notional = SafeCast.toUint64((uint256(sz) * uint256(limitPx)) / 1e8);
+        return notional < 1e9; // $10 minimum (USDC, 8 decimals)
     }
 
     function _tryApplyPerpLimitOrderAction(CoreWriterSim.QueuedAction memory action)
@@ -1099,6 +1129,12 @@ library CoreSimulatorLib {
     /// @dev See `HyperCore.sweepDust`. Driver-invoked; a no-op when the balance is not dust.
     function sweepDust(address account, uint32 spotMarketId) internal {
         hyperCore.sweepDust(account, spotMarketId);
+    }
+
+    /// @notice Enable/disable opt-in lot-alignment + $10-min-notional rejection on the spot order path.
+    /// @dev See `HyperCore.lotRejectEnabled`. Default off; enable per-scenario to test order validity.
+    function setLotRejectEnabled(bool enabled) internal {
+        hyperCore.setLotRejectEnabled(enabled);
     }
 
     function setVaultMultiplier(address vault, uint64 multiplier) internal {

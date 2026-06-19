@@ -54,6 +54,11 @@ contract HyperCore is CoreExecution {
 
     uint64 public simulatedL1BlockNumber;
 
+    /// @notice Opt-in fidelity flag. When true, the spot order path rejects an order whose size is
+    ///         not lot-aligned (`10^(8-szDec)`) or whose notional is below the $10 minimum — real
+    ///         HyperCore never auto-rounds. Default false ⇒ existing consumers see unchanged behaviour.
+    bool public lotRejectEnabled;
+
     event BridgeActionApplied(
         uint64 indexed actionId,
         address indexed sender,
@@ -410,6 +415,11 @@ contract HyperCore is CoreExecution {
 
         _accounts[account].spot[baseToken] = 0; // burn the sub-lot remainder
         _accounts[account].spot[quoteToken] += proceeds; // credit the swept value as USDC
+    }
+
+    /// @notice Enable/disable opt-in lot + min-notional rejection on the spot order path. Default off.
+    function setLotRejectEnabled(bool enabled) external {
+        lotRejectEnabled = enabled;
     }
 
     function getSpotInfo(uint32 index) external returns (PrecompileLib.SpotInfo memory) {
