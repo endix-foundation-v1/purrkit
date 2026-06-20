@@ -45,6 +45,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice A BUY whose cost exceeds available quote is rejected at placement (not filled).
+    /// @dev catches: removing the `total - held < lock` BUY fund-check in `HyperCore.reserveOnProcess`
+    ///      — the under-funded BUY would reserve and fill instead of settling REJECTED/INSUFFICIENT_BALANCE.
     function test_placementLock_insufficientQuote_buyRejected() public {
         CoreSimulatorLib.setPlacementLockEnabled(true);
         CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 5e8); // $5 available; order costs $20
@@ -60,6 +62,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice A funded BUY fills normally with the lock on.
+    /// @dev catches: making `HyperCore.reserveOnProcess` return false (underfunded) for a funded BUY —
+    ///      a fully funded BUY would wrongly settle REJECTED instead of FILLED.
     function test_placementLock_sufficientQuote_buyFills() public {
         CoreSimulatorLib.setPlacementLockEnabled(true);
         CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 1_000_000e8);
@@ -74,6 +78,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice A SELL whose size exceeds available base is rejected at placement.
+    /// @dev catches: removing the `total - held < lock` SELL fund-check (lock = sz) in
+    ///      `HyperCore.reserveOnProcess` — the under-funded SELL would execute instead of settling REJECTED.
     function test_placementLock_insufficientBase_sellRejected() public {
         CoreSimulatorLib.setPlacementLockEnabled(true);
         CoreSimulatorLib.forceSpotBalance(alice, BASE_TOKEN, 1e6); // far below the 2e7 sell size
@@ -89,6 +95,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice Default-off control: an under-funded BUY is NOT cleanly rejected (no REJECTED outcome).
+    /// @dev catches: dropping the `hyperCore.placementLockEnabled()` guard at the gate site — the lock
+    ///      would fire even when disabled, recording a REJECTED outcome (status would be REJECTED, not NONE).
     function test_placementLock_disabledByDefault_noCleanReject() public {
         // setPlacementLockEnabled NOT called → default false
         CoreSimulatorLib.forceSpotBalance(alice, QUOTE_TOKEN, 5e8);
@@ -103,6 +111,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice The lock includes taker-fee headroom: a BUY funded for only the bare cost is rejected.
+    /// @dev catches: dropping the `lock += lock*spotMakerFee/FEE_DENOMINATOR` taker-fee headroom in the
+    ///      BUY branch of `HyperCore.reserveOnProcess` — a bare-cost-funded BUY would wrongly fill.
     function test_placementLock_feeHeadroom_rejectsBareCost() public {
         CoreSimulatorLib.setPlacementLockEnabled(true);
         CoreSimulatorLib.setSpotMakerFee(10000); // 1% — headroom is material
@@ -120,6 +130,8 @@ contract VHCPlacementLockTest is BaseSimulatorTest {
     }
 
     /// @notice A funded SELL fills: base decreases, USDC credited (catches an always-reject-SELL mutation).
+    /// @dev catches: making the SELL branch of `HyperCore.reserveOnProcess` return false for a funded
+    ///      SELL — it would fail to execute (base unchanged, no USDC credited).
     function test_placementLock_sufficientBase_sellFills() public {
         CoreSimulatorLib.setPlacementLockEnabled(true);
         CoreSimulatorLib.forceSpotBalance(alice, BASE_TOKEN, 1_000_000e8);

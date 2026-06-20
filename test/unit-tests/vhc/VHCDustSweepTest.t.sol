@@ -40,6 +40,8 @@ contract VHCDustSweepTest is BaseSimulatorTest {
     }
 
     /// @notice A sub-lot balance worth <= $1 is swept: token zeroed (burned), market value credited as USDC.
+    /// @dev catches: removing the `spot[baseToken] = 0` burn (or the `spot[quoteToken] += proceeds`
+    ///      credit) at the end of `sweepDust` — the dust token would not zero / no USDC would be credited.
     function test_dustSweep_subLotUnderOneDollar_sweptToUsdcAndBurned() public {
         uint64 dustBal = 5e5; // < LOT (1e6) AND notional 5e5 (= $0.005) <= $1
         CoreSimulatorLib.forceSpotBalance(alice, DUST_TOKEN, dustBal);
@@ -58,6 +60,8 @@ contract VHCDustSweepTest is BaseSimulatorTest {
     }
 
     /// @notice A balance at/above 1 lot is NOT dust — sweepDust must be a no-op.
+    /// @dev catches: removing the `bal >= lot` qty-threshold term in the `if (bal >= lot || notional >
+    ///      1e8) return;` dust guard — an at/above-1-lot balance worth <= $1 would be wrongly swept.
     function test_dustSweep_atOrAboveLot_isNoOp() public {
         uint64 bal = 2e6; // >= LOT (1e6) -> not sub-lot
         CoreSimulatorLib.forceSpotBalance(alice, DUST_TOKEN, bal);
@@ -70,6 +74,8 @@ contract VHCDustSweepTest is BaseSimulatorTest {
     }
 
     /// @notice A sub-lot balance worth MORE than $1 is NOT dust (only the qty threshold met) — no-op.
+    /// @dev catches: removing the `notional > 1e8` value-threshold term in the dust guard — a sub-lot
+    ///      balance worth more than $1 would be wrongly swept.
     function test_dustSweep_subLotButOverOneDollar_isNoOp() public {
         // bal 9e5 < LOT, but at a high price its value exceeds $1.
         uint64 bal = 9e5;
@@ -84,6 +90,8 @@ contract VHCDustSweepTest is BaseSimulatorTest {
     }
 
     /// @notice The swept proceeds are credited net of the spot fee (exercises the fee branch).
+    /// @dev catches: dropping the `proceeds = notional - fee` subtraction in `sweepDust` — the holder
+    ///      would be credited the gross notional instead of the fee-net proceeds.
     function test_dustSweep_creditsProceedsNetOfSpotFee() public {
         CoreSimulatorLib.setSpotMakerFee(400); // 0.04%
         uint64 dustBal = 5e5;

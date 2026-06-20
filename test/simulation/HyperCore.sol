@@ -48,6 +48,7 @@ contract HyperCore is CoreExecution {
     error InvalidBridgeActionStatus(uint8 status);
     error InvalidBridgeReasonCode(uint8 reason);
     error InvalidBridgeOutcomeSemantics(uint8 status, uint8 reason, uint64 filledAmount);
+    error OrderNotPlaceable(uint32 spotMarketId, uint64 limitPx, uint64 sz);
 
     mapping(uint64 actionId => bool isProcessed) public processedActions;
     mapping(uint128 cloid => OrderOutcome outcome) public orderOutcomes;
@@ -183,6 +184,12 @@ contract HyperCore is CoreExecution {
 
         if (_isStatusWithBalanceUpdate(bridgeStatus)) {
             if (filledAmount > 0) {
+                // Release the placement-lock reservation (if any) BEFORE the fill debit, so `hold` drops
+                // as the lock converts to a real spend. No reservation ⇒ no-op ⇒ byte-identical. OPEN
+                // (filledAmount==0, a resting GTC) is intentionally skipped — it keeps its hold and releases
+                // on the eventual deferred fill. Full release on a PARTIAL is IOC-correct (R-3).
+                _releaseReservation(actionId);
+
                 uint64 quoteAmount = ((uint256(filledAmount) * executionPrice) / 1e8).toUint64();
                 uint64 feeAmount = (spotMakerFee > 0)
                     ? SafeCast.toUint64((uint256(quoteAmount) * uint256(spotMakerFee)) / FEE_DENOMINATOR)
@@ -406,11 +413,16 @@ contract HyperCore is CoreExecution {
         uint64 bal = _accounts[account].spot[baseToken];
         if (bal == 0) return;
 
-        // One lot, in base-token wei. Tokens always satisfy weiDecimals >= szDecimals.
-        uint64 lot = uint64(10) ** uint8(baseInfo.weiDecimals - baseInfo.szDecimals);
+        // One lot, in 8-dec base size units (L-1 unify). The bridge fill credits the base balance unscaled
+        // in 8-dec (`filledAmount == sz`), so dust left by a fill is 8-dec — `lot` and `size` are 8-dec to
+        // match. All current tokens have weiDecimals==8, so this is byte-identical today; it becomes
+        // *correct* (not incidentally green) when a weiDecimals != 8 token enters. @dev weiDec==8 assumption:
+        // the legacy `_executeSpotSell`/`_executeSpotBuy` direct-execution path still treats the base balance
+        // as weiDec — an out-of-scope residual (L-1 / Q2), named so it is not mistaken for covered.
+        uint64 lot = uint64(10) ** uint8(8 - baseInfo.szDecimals);
 
-        // Market value of the balance, in quote (USDC) wei — mirrors the spot-sell quote math.
-        uint64 size = scale(bal, baseInfo.weiDecimals, 8);
+        // Market value of the balance, in quote (USDC) wei — the 8-dec balance IS the size (no scaling).
+        uint64 size = bal;
         uint64 normalizedPx = readSpotPx(spotMarketId) * SafeCast.toUint64(10 ** baseInfo.szDecimals);
         uint64 notional = SafeCast.toUint64((uint256(size) * uint256(normalizedPx)) / 1e8);
 
@@ -435,6 +447,121 @@ contract HyperCore is CoreExecution {
     /// @notice Enable/disable opt-in placement-lock rejection on the spot order path. Default off.
     function setPlacementLockEnabled(bool enabled) external {
         placementLockEnabled = enabled;
+    }
+
+    /// @notice Placement-lock FUND check + hold reservation — the t1 consume-step gate, fund side only.
+    /// @dev Fund check ONLY: it performs no lot-validity check (that is `requirePlaceable` / `isMalformed`)
+    ///      and NO stamping (the caller stamps REJECTED, so a Tier-2 author keeps control of the outcome).
+    ///      The lock the order would hold is the BUY quote cost `sz*limitPx/1e8` plus taker-fee headroom,
+    ///      or the SELL base size `sz`; it is checked against `available = total - hold`. On sufficiency the
+    ///      aggregate `holdBalance` is raised and a per-order `Reservation` (keyed by `actionId`) recorded;
+    ///      on insufficiency nothing is written. 8-dec throughout — matches the unscaled bridge fill debit
+    ///      (weiDec==8 assumption; see the L-1 note at `sweepDust`). Reads `_spotInfo` / `_accounts` directly
+    ///      (no precompile staticcall), mirroring `sweepDust`.
+    /// @param sender The order's submitter (whose balance funds the lock).
+    /// @param actionId The queue's unique action id — the reservation key.
+    /// @param spotMarketId The base/USDC spot market the order trades.
+    /// @param isBuy True for a BUY (locks quote), false for a SELL (locks base).
+    /// @param limitPx The order's limit price (8-dec) — the price the lock reserves at.
+    /// @param sz The order size (8-dec).
+    /// @return placed True when reserved (the caller settles it); false when underfunded (the caller stamps
+    ///         REJECTED / INSUFFICIENT_BALANCE).
+    function reserveOnProcess(
+        address sender,
+        uint64 actionId,
+        uint32 spotMarketId,
+        bool isBuy,
+        uint64 limitPx,
+        uint64 sz
+    ) external returns (bool placed) {
+        // BUY locks quote (`tokens[1]`); SELL locks base (`tokens[0]`).
+        uint64 token = isBuy ? _spotInfo[spotMarketId].tokens[1] : _spotInfo[spotMarketId].tokens[0];
+
+        uint64 lock;
+        if (isBuy) {
+            lock = ((uint256(sz) * uint256(limitPx)) / 1e8).toUint64();
+            if (spotMakerFee > 0) {
+                lock += ((uint256(lock) * uint256(spotMakerFee)) / FEE_DENOMINATOR).toUint64();
+            }
+        } else {
+            lock = sz;
+        }
+
+        _ensureAccountWithToken(sender, token);
+
+        // available = total - hold (0 if hold exceeds total). Block-scoped to free stack slots.
+        {
+            uint64 total = _accounts[sender].spot[token];
+            uint64 held = _accounts[sender].holdBalance[token];
+            if (total <= held || total - held < lock) {
+                return false;
+            }
+        }
+
+        _accounts[sender].holdBalance[token] += lock;
+        _reservations[actionId] = Reservation({account: sender, token: token, amount: lock, active: true});
+        return true;
+    }
+
+    /// @notice Release a per-order reservation's hold (fill / cancel / IOC-drop / author reject). No-op
+    ///         when no active reservation exists for `actionId`, so default-off and unreserved paths stay
+    ///         byte-identical.
+    /// @dev Full release — the whole reserved `amount` returns even on a PARTIAL fill. Correct for an IOC
+    ///      remainder (cancelled); a GTC-partial-rest would under-hold the resting remainder, a non-Endix
+    ///      residual (R-3, documented, not handled — Endix submits IOC only).
+    function releaseReservation(uint64 actionId) external {
+        _releaseReservation(actionId);
+    }
+
+    /// @dev Internal release used by `applyBridgeActionResult` (release-then-debit at fill). Subtracts the
+    ///      reserved slice from the owner's `holdBalance` and deactivates it. Returns `(token, amount)`
+    ///      released, or `(0, 0)` when nothing was reserved for `actionId`.
+    function _releaseReservation(uint64 actionId) internal returns (uint64 token, uint64 amount) {
+        Reservation storage r = _reservations[actionId];
+        if (!r.active) {
+            return (0, 0);
+        }
+        token = r.token;
+        amount = r.amount;
+        _accounts[r.account].holdBalance[token] -= amount;
+        r.active = false;
+    }
+
+    /// @dev The lot-validity rule, shared by the Tier-1 consume gate (`isMalformed`, async bool) and the
+    ///      Tier-2 fill-door guard (`requirePlaceable`, reverting). Malformed = size not lot-aligned (a
+    ///      multiple of `10^(8-szDec)`) OR notional `sz*limitPx/1e8` below the $10 minimum (`1e9`, USDC
+    ///      8-dec) — real HyperCore never auto-rounds. Returns false on an unregistered market (never
+    ///      synthesises a rejection from a missing lookup, mirroring the old lib `_isLotRejected`). 8-dec
+    ///      on `sz` / notional (weiDec==8 assumption; see the L-1 note at `sweepDust`).
+    function _isMalformed(uint32 spotMarketId, uint64 limitPx, uint64 sz) internal view returns (bool) {
+        uint64 baseToken = _spotInfo[spotMarketId].tokens[0];
+        if (bytes(_tokens[baseToken].name).length == 0) {
+            return false; // market / token not registered → no synthetic rejection
+        }
+        uint64 lotSz = uint64(10) ** uint8(8 - _tokens[baseToken].szDecimals);
+        if (sz % lotSz != 0) {
+            return true;
+        }
+        uint64 notional = ((uint256(sz) * uint256(limitPx)) / 1e8).toUint64();
+        return notional < 1e9; // $10 minimum (USDC, 8 decimals)
+    }
+
+    /// @notice Pure lot-validity query for the Tier-1 consume gate (Pass A): true when the order is
+    ///         malformed. The lib caller gates on `lotRejectEnabled()` and stamps REJECTED / INVALID_ACTION
+    ///         at consume (async — no revert).
+    function isMalformed(uint32 spotMarketId, uint64 limitPx, uint64 sz) external view returns (bool) {
+        return _isMalformed(spotMarketId, limitPx, sz);
+    }
+
+    /// @notice Tier-2 fill-door guard: revert `OrderNotPlaceable` when `lotRejectEnabled` and the order is
+    ///         malformed, so a Tier-2 author cannot FILL an order real HyperCore would reject.
+    /// @param spotMarketId The base/USDC spot market the order trades.
+    /// @param limitPx The order's limit price (8-dec).
+    /// @param sz The order size (8-dec).
+    function requirePlaceable(uint32 spotMarketId, uint64 limitPx, uint64 sz) external view {
+        if (lotRejectEnabled && _isMalformed(spotMarketId, limitPx, sz)) {
+            revert OrderNotPlaceable(spotMarketId, limitPx, sz);
+        }
     }
 
     function getSpotInfo(uint32 index) external returns (PrecompileLib.SpotInfo memory) {

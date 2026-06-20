@@ -77,6 +77,21 @@ contract CoreState is StdCheats {
 
     mapping(address account => AccountData) internal _accounts;
 
+    /// @notice One spot order's placement-lock reservation — the per-order slice of `holdBalance`.
+    /// @dev Keyed by `actionId` (unique, non-zero, present at reserve and at both settle paths), so a
+    ///      release rides the existing `_ensureNotProcessed`/`_markProcessed` idempotency. `holdBalance`
+    ///      is the aggregate hold; this records how much to release per order. 8-dec `amount` (matches
+    ///      the unscaled bridge fill debit; weiDec==8 assumption — see the L-1 note at `HyperCore.sweepDust`).
+    ///      Pre-deployment-flexible storage (test-only sim contract — no `__gap` discipline).
+    struct Reservation {
+        address account; // whose hold this slice belongs to
+        uint64 token; // quote token for a BUY, base token for a SELL
+        uint64 amount; // reserved amount (BUY: sz*limitPx/1e8 + taker-fee headroom; SELL: sz)
+        bool active; // cleared on release (fill / cancel / IOC-drop)
+    }
+
+    mapping(uint64 actionId => Reservation) internal _reservations;
+
     mapping(address account => bool initialized) internal _initializedAccounts;
     mapping(address account => mapping(uint64 token => bool initialized)) internal _initializedSpotBalance;
     mapping(address account => mapping(address vault => bool initialized)) internal _initializedVaults;

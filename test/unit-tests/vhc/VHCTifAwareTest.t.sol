@@ -45,6 +45,9 @@ contract VHCTifAwareTest is BaseSimulatorTest {
 
     /// @notice A non-crossing IOC buy must be cancelled — it must NOT fill on a later
     ///         block after the price moves into range.
+    /// @dev catches: removing the `if (tif != HLConstants.LIMIT_ORDER_TIF_IOC)` guard before
+    ///      `_deferOrder` in `_tryApplySpotLimitOrderAction` — a non-crossing IOC would then defer
+    ///      GTC-style and wrongly fill once the price crosses on a later block.
     function test_tifAware_iocNonCrossing_isCancelledNotDeferred() public {
         _setSpotPxNormalized(PRICE_110); // spot 110; buy @100 does not cross
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
@@ -60,6 +63,8 @@ contract VHCTifAwareTest is BaseSimulatorTest {
     }
 
     /// @notice Control: a non-crossing GTC buy rests and fills once it crosses.
+    /// @dev catches: making the non-crossing drop unconditional (dropping GTC orders too, not just IOC)
+    ///      in `_tryApplySpotLimitOrderAction` — a non-crossing GTC would be cancelled and never fill.
     function test_tifAware_gtcNonCrossing_defersThenFills() public {
         _setSpotPxNormalized(PRICE_110); // spot 110; buy @100 does not cross
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
@@ -82,6 +87,9 @@ contract VHCTifAwareTest is BaseSimulatorTest {
     }
 
     /// @notice The normal path: a crossing IOC fills immediately (the change must not break this).
+    /// @dev catches: applying the IOC cancel before the crossing check in
+    ///      `_tryApplySpotLimitOrderAction` (i.e. dropping a CROSSING IOC) — the crossing IOC would
+    ///      fail to fill immediately.
     function test_tifAware_iocCrossing_fillsImmediately() public {
         _setSpotPxNormalized(PRICE_95); // spot 95; buy @100 crosses
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;

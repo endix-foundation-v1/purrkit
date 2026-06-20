@@ -245,7 +245,23 @@ library CoreSimulatorLib {
 
         bool shouldRevertOnFailure = coreWriter.revertOnFailure();
 
+        // Pass A — t1 reserve-all (GAP-11/16). When a fidelity gate is on, reserve EVERY spot limit order
+        // in the batch (FIFO) BEFORE settling any fill, so placement holds accumulate and a leg overdrawing
+        // the running `available` is rejected at the consume step. Both flags off ⇒ skipped entirely, so the
+        // settle loop below is today's single-pass behaviour verbatim (default-off byte-identity).
+        bool gateOn = hyperCore.placementLockEnabled() || hyperCore.lotRejectEnabled();
+        bool[] memory rejected;
+        if (gateOn) {
+            rejected = _reserveSpotLimitOrders(queuedActions);
+        }
+
+        // Pass B — settle. Non-rejected legs settle as before; a leg self-rejected in Pass A is skipped
+        // (already stamped REJECTED at consume). `gateOn &&` short-circuits so `rejected` is never indexed
+        // when off.
         for (uint256 i = 0; i < queuedActions.length; i++) {
+            if (gateOn && rejected[i]) {
+                continue;
+            }
             CoreWriterSim.QueuedAction memory action = queuedActions[i];
             bool success;
             bool shouldExecuteRawAction = true;
@@ -286,6 +302,57 @@ library CoreSimulatorLib {
         }
     }
 
+    /// @dev Pass A of the t1 two-pass drain: reserve every spot limit order in `actions` (FIFO) BEFORE any
+    ///      settle. Per leg, two distinct caller-stamped steps run — the lot check (`isMalformed` →
+    ///      REJECTED/INVALID_ACTION) then the fund check (`reserveOnProcess` → REJECTED/INSUFFICIENT_BALANCE
+    ///      on !placed). A rejected leg is stamped at consume and flagged so Pass B skips it. Non-spot /
+    ///      perp actions are untouched (decoded==false). Returns `rejected[]` aligned to `actions`. Only
+    ///      invoked when a gate is on (the caller skips it when both flags are off → default-off byte-identity).
+    function _reserveSpotLimitOrders(CoreWriterSim.QueuedAction[] memory actions)
+        private
+        returns (bool[] memory rejected)
+    {
+        rejected = new bool[](actions.length);
+        for (uint256 i = 0; i < actions.length; i++) {
+            if (actions[i].kind != HLConstants.LIMIT_ORDER_ACTION) {
+                continue;
+            }
+            (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz,, uint128 cloid) =
+                _decodeSpotLimitOrderPayload(actions[i].payload);
+            if (!decoded) {
+                continue; // perp limit order or malformed payload — not a spot order
+            }
+
+            // Step 1 — lot validity (INVALID_ACTION). Independent of the fund check.
+            if (hyperCore.lotRejectEnabled() && hyperCore.isMalformed(spotMarketId, limitPx, sz)) {
+                hyperCore.markBridgeActionProcessed(
+                    actions[i].actionId,
+                    uint8(HyperCore.BridgeActionStatus.REJECTED),
+                    uint8(HyperCore.BridgeReasonCode.INVALID_ACTION),
+                    actions[i].l1Block,
+                    cloid
+                );
+                rejected[i] = true;
+                continue;
+            }
+
+            // Step 2 — fund check + hold (INSUFFICIENT_BALANCE). Reserves the lock on sufficiency.
+            if (
+                hyperCore.placementLockEnabled()
+                    && !hyperCore.reserveOnProcess(actions[i].sender, actions[i].actionId, spotMarketId, isBuy, limitPx, sz)
+            ) {
+                hyperCore.markBridgeActionProcessed(
+                    actions[i].actionId,
+                    uint8(HyperCore.BridgeActionStatus.REJECTED),
+                    uint8(HyperCore.BridgeReasonCode.INSUFFICIENT_BALANCE),
+                    actions[i].l1Block,
+                    cloid
+                );
+                rejected[i] = true;
+            }
+        }
+    }
+
     function _tryApplySpotLimitOrderAction(CoreWriterSim.QueuedAction memory action)
         private
         returns (bool handled, bool success)
@@ -296,30 +363,9 @@ library CoreSimulatorLib {
             return (false, false);
         }
 
-        // Opt-in submit-time validity gate (§4.2): reject an unaligned / sub-$10 spot order outright
-        // (real HyperCore never auto-rounds). Default off ⇒ existing consumers see no change.
-        if (hyperCore.lotRejectEnabled() && _isLotRejected(spotMarketId, limitPx, sz)) {
-            hyperCore.markBridgeActionProcessed(
-                action.actionId,
-                uint8(HyperCore.BridgeActionStatus.REJECTED),
-                uint8(HyperCore.BridgeReasonCode.INVALID_ACTION),
-                action.l1Block,
-                cloid
-            );
-            return (true, true);
-        }
-
-        // Opt-in placement lock (§4.1 / GAP-16): reject an order the account can't fund at placement.
-        if (hyperCore.placementLockEnabled() && _isPlacementRejected(action.sender, spotMarketId, isBuy, limitPx, sz)) {
-            hyperCore.markBridgeActionProcessed(
-                action.actionId,
-                uint8(HyperCore.BridgeActionStatus.REJECTED),
-                uint8(HyperCore.BridgeReasonCode.INSUFFICIENT_BALANCE),
-                action.l1Block,
-                cloid
-            );
-            return (true, true);
-        }
+        // The lot-reject + placement-lock gates now run at the consume step — Pass A of
+        // `_autoApplyQueuedActions` (Tier-1) / `consumeAllAndReturn` (Tier-2) — via the brain
+        // (`isMalformed` / `reserveOnProcess`). This driver only decodes, settles, and handles TIF.
 
         DeferredSpotOrder memory order = DeferredSpotOrder({
             actionId: action.actionId,
@@ -334,67 +380,20 @@ library CoreSimulatorLib {
 
         (bool canExecuteNow, bool routeSuccess) = _tryExecuteDeferredSpotOrder(order);
         if (!canExecuteNow) {
-            // TIF-aware (purrkit tif Change 1): a non-crossing IOC order is immediate-or-cancel —
-            // it never rests, so it is dropped (cancelled) rather than deferred. GTC/ALO orders
-            // rest (defer) and re-check on later blocks, as before. Only IOC behaviour changes;
-            // Endix submits IOC, so this removes the false "resting IOC fills later" footgun.
+            // TIF-aware (purrkit tif Change 1): a non-crossing IOC order is immediate-or-cancel — it never
+            // rests, so it is dropped (cancelled) and its placement-lock reservation (if any) released.
+            // GTC/ALO orders rest (defer) and KEEP the reservation, which releases on the eventual deferred
+            // fill (G3 release-at-fill). `releaseReservation` is a no-op when nothing was reserved, so the
+            // default-off / unreserved path is unchanged. Endix submits IOC.
             if (tif != HLConstants.LIMIT_ORDER_TIF_IOC) {
                 _deferOrder(order);
+            } else {
+                hyperCore.releaseReservation(action.actionId);
             }
             return (true, true);
         }
 
         return (true, routeSuccess);
-    }
-
-    /// @dev True when an opt-in lot-rejection scenario should reject this spot order: its size is not
-    ///      lot-aligned (a multiple of `10^(8-szDec)` in 8-dec size units) or its notional (`sz*limitPx`)
-    ///      is below the $10 minimum. Returns false when market metadata is unavailable — never
-    ///      synthesises a rejection from a missing lookup.
-    function _isLotRejected(uint32 spotMarketId, uint64 limitPx, uint64 sz) private view returns (bool) {
-        (bool ok, SpotTokenInfo memory sti) = _tryReadSpotAndBaseTokenInfo(spotMarketId);
-        if (!ok) {
-            return false;
-        }
-        uint64 lotSz = uint64(10) ** uint8(8 - sti.baseSzDecimals);
-        if (sz % lotSz != 0) {
-            return true;
-        }
-        uint64 notional = SafeCast.toUint64((uint256(sz) * uint256(limitPx)) / 1e8);
-        return notional < 1e9; // $10 minimum (USDC, 8 decimals)
-    }
-
-    /// @dev True when an opt-in placement-lock scenario should reject this spot order because the sender
-    ///      cannot fund it at placement: a BUY needs available quote >= `qty*limitPx` (+ taker-fee
-    ///      headroom); a SELL needs available base >= the order size `sz`. `available = total - hold`.
-    ///      Returns false on a missing market lookup. Non-view: `readSpotBalance` may fall through to
-    ///      RealL1Read.
-    /// @dev SELL uses the 8-dec `sz` (NOT a weiDecimals-scaled amount) because the bridge fill debits
-    ///      `filledAmount == sz` unscaled from `spot[baseToken]` (`_tryPrepareBridgeAmounts`); this keeps
-    ///      the lock faithful to the fill at any `weiDecimals`.
-    function _isPlacementRejected(address sender, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz)
-        private
-        returns (bool)
-    {
-        (bool ok, SpotTokenInfo memory sti) = _tryReadSpotAndBaseTokenInfo(spotMarketId);
-        if (!ok) {
-            return false;
-        }
-        if (isBuy) {
-            uint64 required = SafeCast.toUint64((uint256(sz) * uint256(limitPx)) / 1e8);
-            uint16 fee = hyperCore.spotMakerFee();
-            if (fee > 0) {
-                required += SafeCast.toUint64((uint256(required) * uint256(fee)) / hyperCore.FEE_DENOMINATOR());
-            }
-            return _availableSpot(sender, sti.quoteToken) < required;
-        }
-        return _availableSpot(sender, sti.baseToken) < sz;
-    }
-
-    /// @dev Available spot balance for an account/token: `total - hold` (0 if hold exceeds total).
-    function _availableSpot(address account, uint64 token) private returns (uint64) {
-        PrecompileLib.SpotBalance memory bal = hyperCore.readSpotBalance(account, token);
-        return bal.total > bal.hold ? bal.total - bal.hold : 0;
     }
 
     function _tryApplyPerpLimitOrderAction(CoreWriterSim.QueuedAction memory action)
@@ -841,7 +840,11 @@ library CoreSimulatorLib {
         coreWriter.consumeQueuedActions(count);
     }
 
-    /// @notice Consume all queued actions and return them for manual application
+    /// @notice Consume all queued actions and return them for manual application.
+    /// @dev Every returned spot limit order MUST be settled by the author via an `apply*` call (a
+    ///      never-settled reservation leaves the hold standing — Q4). With the placement lock on, each
+    ///      consumed spot order is reserved here (t1, the Tier-2 consume step) so holds accumulate before
+    ///      any author fill; an under-funded leg is stamped REJECTED at consume.
     function consumeAllAndReturn() internal returns (CoreWriterSim.QueuedAction[] memory actions) {
         uint256 queueLength = coreWriter.getQueueLength();
         if (queueLength == 0) {
@@ -850,11 +853,53 @@ library CoreSimulatorLib {
 
         actions = coreWriter.getQueuedActions(0, queueLength);
         coreWriter.consumeQueuedActions(queueLength);
+
+        // t1 placement-lock reserve at the Tier-2 consume step (parallels Tier-1 Pass A): reserve every
+        // consumed spot limit order FIFO so holds accumulate before any author-driven fill. Fund side only
+        // — NO lot check here (that is the fill-door `requirePlaceable` guard, so an author can still
+        // `applyRejectedAction` a malformed order). Skipped when placement-lock is off → default-off
+        // byte-identical (the actions array is returned unchanged).
+        if (hyperCore.placementLockEnabled()) {
+            _reserveConsumedSpotOrders(actions);
+        }
+    }
+
+    /// @dev Tier-2 consume-step fund reserve (G6). Per consumed spot limit order (FIFO): `reserveOnProcess`
+    ///      (fund/hold only); on `!placed` the caller stamps REJECTED/INSUFFICIENT_BALANCE so the leg is
+    ///      processed at consume (mirroring Tier-1 Pass A — still caller-stamped, not a brain self-stamp),
+    ///      and a later fill of it reverts ActionAlreadyProcessed. No lot check (the fill-door guard owns
+    ///      that, leaving the author free to `applyRejectedAction` a malformed order). Non-spot / perp
+    ///      actions are untouched (decoded==false).
+    function _reserveConsumedSpotOrders(CoreWriterSim.QueuedAction[] memory actions) private {
+        for (uint256 i = 0; i < actions.length; i++) {
+            if (actions[i].kind != HLConstants.LIMIT_ORDER_ACTION) {
+                continue;
+            }
+            (bool decoded, uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz,, uint128 cloid) =
+                _decodeSpotLimitOrderPayload(actions[i].payload);
+            if (!decoded) {
+                continue; // perp limit order or malformed payload — not a spot order
+            }
+            if (!hyperCore.reserveOnProcess(actions[i].sender, actions[i].actionId, spotMarketId, isBuy, limitPx, sz)) {
+                hyperCore.markBridgeActionProcessed(
+                    actions[i].actionId,
+                    uint8(HyperCore.BridgeActionStatus.REJECTED),
+                    uint8(HyperCore.BridgeReasonCode.INSUFFICIENT_BALANCE),
+                    actions[i].l1Block,
+                    cloid
+                );
+            }
+        }
     }
 
     /// @notice Apply a FILLED outcome for a spot order with market price
     function applyFilledSpotOrder(CoreWriterSim.QueuedAction memory action, uint64 executionPrice) internal {
-        (BridgeApplyRequest memory request, uint64 orderSize) = _parseSpotBridgeAction(action);
+        (BridgeApplyRequest memory request, uint64 orderSize, uint64 limitPx) = _parseSpotBridgeAction(action);
+
+        // Fill-door guard (§8): a malformed order real HyperCore would reject cannot be FILLED via Tier-2.
+        // Reverts OrderNotPlaceable when lot-reject is on and the order is malformed; no-op otherwise. Runs
+        // BEFORE applyBridgeActionResult so it fires ahead of any ActionAlreadyProcessed check.
+        hyperCore.requirePlaceable(request.spotMarketId, limitPx, orderSize);
 
         hyperCore.applyBridgeActionResult(
             request.actionId,
@@ -874,7 +919,11 @@ library CoreSimulatorLib {
 
     /// @notice Apply a REJECTED outcome for a queued action
     function applyRejectedAction(CoreWriterSim.QueuedAction memory action, uint8 reason) internal {
-        (BridgeApplyRequest memory request,) = _parseSpotBridgeAction(action);
+        (BridgeApplyRequest memory request,,) = _parseSpotBridgeAction(action);
+
+        // Release any placement-lock reservation before the zero-delta REJECTED stamp — a reserved-then-
+        // author-rejected order returns its hold. No-op when nothing was reserved → default-off unchanged.
+        hyperCore.releaseReservation(request.actionId);
 
         hyperCore.markBridgeActionProcessed(
             request.actionId, uint8(HyperCore.BridgeActionStatus.REJECTED), reason, request.l1Block, request.cloid
@@ -887,8 +936,11 @@ library CoreSimulatorLib {
         uint64 filledAmount,
         uint64 executionPrice
     ) internal {
-        (BridgeApplyRequest memory request, uint64 orderSize) = _parseSpotBridgeAction(action);
+        (BridgeApplyRequest memory request, uint64 orderSize, uint64 limitPx) = _parseSpotBridgeAction(action);
         require(filledAmount <= orderSize, "filledAmount exceeds order size");
+
+        // Fill-door guard (§8): a malformed order cannot be PARTIAL-filled via Tier-2 either.
+        hyperCore.requirePlaceable(request.spotMarketId, limitPx, orderSize);
 
         hyperCore.applyBridgeActionResult(
             request.actionId,
@@ -908,7 +960,11 @@ library CoreSimulatorLib {
 
     /// @notice Apply an ERROR outcome
     function applyErrorAction(CoreWriterSim.QueuedAction memory action, uint8 reason) internal {
-        (BridgeApplyRequest memory request,) = _parseSpotBridgeAction(action);
+        (BridgeApplyRequest memory request,,) = _parseSpotBridgeAction(action);
+
+        // Release any placement-lock reservation before the zero-delta ERROR stamp (parallels the reject
+        // path). No-op when nothing was reserved → default-off unchanged.
+        hyperCore.releaseReservation(request.actionId);
 
         hyperCore.markBridgeActionProcessed(
             request.actionId, uint8(HyperCore.BridgeActionStatus.ERROR), reason, request.l1Block, request.cloid
@@ -1038,11 +1094,13 @@ library CoreSimulatorLib {
     function _parseSpotBridgeAction(CoreWriterSim.QueuedAction memory action)
         private
         view
-        returns (BridgeApplyRequest memory request, uint64 orderSize)
+        returns (BridgeApplyRequest memory request, uint64 orderSize, uint64 limitPx)
     {
         require(action.kind == HLConstants.LIMIT_ORDER_ACTION, "invalid action kind");
 
-        (bool decoded, uint32 spotMarketId, bool isBuy,, uint64 sz,, uint128 cloid) =
+        // `lpx` (the 4th decoded field) is now captured (previously discarded) for the Tier-2 fill-door
+        // guard and assigned to the `limitPx` return below.
+        (bool decoded, uint32 spotMarketId, bool isBuy, uint64 lpx, uint64 sz,, uint128 cloid) =
             _decodeSpotLimitOrderPayload(action.payload);
         require(decoded, "invalid spot order payload");
 
@@ -1063,6 +1121,7 @@ library CoreSimulatorLib {
         });
 
         orderSize = sz;
+        limitPx = lpx;
     }
 
     function applyBridgeActionResult(
