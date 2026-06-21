@@ -18,11 +18,11 @@ jobs:
       solidity: ${{ steps.filter.outputs.solidity }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Detect file changes
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             solidity:
@@ -39,7 +39,7 @@ jobs:
     if: needs.changes.outputs.solidity == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
@@ -56,7 +56,7 @@ jobs:
     if: needs.changes.outputs.solidity == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
