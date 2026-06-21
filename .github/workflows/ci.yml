@@ -69,6 +69,10 @@ jobs:
         run: forge build
 
       - name: Run Solidity tests
+        # Offline VHC suite only. The fork-mode suites (test/unit-tests/{trading,account,bridging,
+        # vaults,staking}, PrecompileLibTests, FeeSimulationTest, CoreSimulatorTest) fork live mainnet
+        # and drift red over time, so they are intentionally excluded from CI pending the
+        # fidelity-calibration gate (endix-foundation-v1/contracts#431). Run them manually with ALCHEMY_RPC.
         run: forge test --match-path "test/unit-tests/vhc/*.t.sol" --summary
 
   ci-success:

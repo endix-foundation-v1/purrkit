@@ -27,7 +27,10 @@ contract CoreState is StdCheats {
     uint64 public constant USDC_TOKEN_INDEX = 0;
     uint256 public constant FEE_DENOMINATOR = 1e6;
 
-    // Default taker fees for simulator-controlled spot/perp trades (100% = 1e6)
+    // Single effective spot/perp fee applied to every simulated fill (FEE_DENOMINATOR = 1e6 = 100%).
+    // There is NO maker/taker split — the "maker"-named field IS the one effective rate. Endix submits
+    // IOC (taker) orders, so set it to the published taker rate (via setSpotMakerFee) for taker-fee
+    // fidelity. A future maker/taker distinction would add a separate spotTakerFee; out of scope today.
     uint16 public spotMakerFee;
     uint16 public perpMakerFee;
 
@@ -73,6 +76,21 @@ contract CoreState is StdCheats {
     mapping(uint32 spot => PrecompileLib.SpotInfo) internal _spotInfo;
 
     mapping(address account => AccountData) internal _accounts;
+
+    /// @notice One spot order's placement-lock reservation — the per-order slice of `holdBalance`.
+    /// @dev Keyed by `actionId` (unique, non-zero, present at reserve and at both settle paths), so a
+    ///      release rides the existing `_ensureNotProcessed`/`_markProcessed` idempotency. `holdBalance`
+    ///      is the aggregate hold; this records how much to release per order. 8-dec `amount` (matches
+    ///      the unscaled bridge fill debit; weiDec==8 assumption — see the L-1 note at `HyperCore.sweepDust`).
+    ///      Pre-deployment-flexible storage (test-only sim contract — no `__gap` discipline).
+    struct Reservation {
+        address account; // whose hold this slice belongs to
+        uint64 token; // quote token for a BUY, base token for a SELL
+        uint64 amount; // reserved amount (BUY: sz*limitPx/1e8 + taker-fee headroom; SELL: sz)
+        bool active; // cleared on release (fill / cancel / IOC-drop)
+    }
+
+    mapping(uint64 actionId => Reservation) internal _reservations;
 
     mapping(address account => bool initialized) internal _initializedAccounts;
     mapping(address account => mapping(uint64 token => bool initialized)) internal _initializedSpotBalance;
@@ -183,6 +201,9 @@ contract CoreState is StdCheats {
         useRealL1Read = _useRealL1Read;
     }
 
+    /// @notice Set the single effective spot fee, in bps of FEE_DENOMINATOR, applied to every fill.
+    /// @dev Endix orders are always IOC (taker), so pass the published taker rate for taker-fee
+    ///      fidelity. The field is named "maker" for historical reasons; there is no separate rate.
     function setSpotMakerFee(uint16 bps) public {
         require(bps <= FEE_DENOMINATOR, "fee too high");
         spotMakerFee = bps;
