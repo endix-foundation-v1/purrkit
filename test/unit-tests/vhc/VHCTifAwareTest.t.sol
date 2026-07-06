@@ -28,9 +28,13 @@ contract VHCTifAwareTest is BaseSimulatorTest {
     uint64 internal constant BASE_TOKEN = 1;
     uint64 internal constant QUOTE_TOKEN = 0;
 
+    /// @dev Normalized 8-dec human prices (for `_setSpotPxNormalized` only).
     uint64 internal constant PRICE_100 = 100e8;
     uint64 internal constant PRICE_110 = 110e8;
     uint64 internal constant PRICE_95 = 95e8;
+
+    /// @dev HL wire limits for szDecimals=8 ($100 human → wire 100, not 100e8).
+    uint64 internal constant WIRE_LIMIT_100 = 100;
 
     address internal alice = makeAddr("alice");
 
@@ -52,7 +56,7 @@ contract VHCTifAwareTest is BaseSimulatorTest {
         _setSpotPxNormalized(PRICE_110); // spot 110; buy @100 does not cross
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
 
-        _placeBuy(HLConstants.LIMIT_ORDER_TIF_IOC, PRICE_100, 1e8, 1);
+        _placeBuy(HLConstants.LIMIT_ORDER_TIF_IOC, WIRE_LIMIT_100, 1e8, 1);
         CoreSimulatorLib.nextBlock(); // IOC non-crossing → cancel (today: wrongly defers)
 
         _setSpotPxNormalized(PRICE_95); // spot 95; buy @100 now WOULD cross
@@ -69,7 +73,7 @@ contract VHCTifAwareTest is BaseSimulatorTest {
         _setSpotPxNormalized(PRICE_110); // spot 110; buy @100 does not cross
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
 
-        _placeBuy(HLConstants.LIMIT_ORDER_TIF_GTC, PRICE_100, 1e8, 2);
+        _placeBuy(HLConstants.LIMIT_ORDER_TIF_GTC, WIRE_LIMIT_100, 1e8, 2);
         CoreSimulatorLib.nextBlock(); // GTC non-crossing → rests
         assertEq(
             PrecompileLib.spotBalance(alice, BASE_TOKEN).total,
@@ -94,7 +98,7 @@ contract VHCTifAwareTest is BaseSimulatorTest {
         _setSpotPxNormalized(PRICE_95); // spot 95; buy @100 crosses
         uint64 baseBefore = PrecompileLib.spotBalance(alice, BASE_TOKEN).total;
 
-        _placeBuy(HLConstants.LIMIT_ORDER_TIF_IOC, PRICE_100, 1e8, 3);
+        _placeBuy(HLConstants.LIMIT_ORDER_TIF_IOC, WIRE_LIMIT_100, 1e8, 3);
         CoreSimulatorLib.nextBlock();
 
         assertGt(

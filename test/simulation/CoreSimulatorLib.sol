@@ -447,18 +447,21 @@ library CoreSimulatorLib {
             return (false, true);
         }
 
-        (bool hasSpotPx, uint64 spotPx) = _tryGetSpotPxForBridge(order.spotMarketId, spotTokenInfo.baseSzDecimals);
-        if (!hasSpotPx) {
+        uint64 wireMidPx = hyperCore.readSpotPx(order.spotMarketId);
+        (bool hasQuotePx, uint64 quotePxE8) =
+            _tryGetSpotPxForBridge(order.spotMarketId, spotTokenInfo.baseSzDecimals);
+        if (!hasQuotePx) {
             return (false, true);
         }
 
-        bool executable = order.isBuy ? order.limitPx >= spotPx : order.limitPx <= spotPx;
+        // Crossing: wire limit vs wire mid (HL CoreWriter scale). Quote math uses quotePxE8 only.
+        bool executable = order.isBuy ? order.limitPx >= wireMidPx : order.limitPx <= wireMidPx;
         if (!executable) {
             return (false, true);
         }
 
         (bool hasAmounts, uint64 filledAmount, uint64 executionPrice) =
-            _tryPrepareBridgeAmounts(order.isBuy, order.sz, spotPx, spotTokenInfo.baseWeiDecimals);
+            _tryPrepareBridgeAmounts(order.isBuy, order.sz, quotePxE8, spotTokenInfo.baseWeiDecimals);
         if (!hasAmounts) {
             return (false, true);
         }
@@ -658,19 +661,20 @@ library CoreSimulatorLib {
         return (true, perpAsset, isBuy, limitPx, sz, reduceOnly, tif, cloid);
     }
 
+    /// @dev Returns szDecimals-scaled quote price (8-dec) for bridge amount math — not for crossing.
     function _tryGetSpotPxForBridge(uint32 spotMarketId, uint8 baseSzDecimals)
         private
-        returns (bool hasSpotPx, uint64 spotPx)
+        returns (bool hasSpotPx, uint64 quotePxE8)
     {
         uint64 originalPx = hyperCore.readSpotPx(spotMarketId);
-        spotPx = originalPx * SafeCast.toUint64(10 ** baseSzDecimals);
+        quotePxE8 = originalPx * SafeCast.toUint64(10 ** baseSzDecimals);
 
-        if (spotPx == 0 && !hyperCore.useRealL1Read()) {
+        if (quotePxE8 == 0 && !hyperCore.useRealL1Read()) {
             // In offline mode keep order deferred until a usable spot price is available.
             return (false, 0);
         }
 
-        return (true, spotPx);
+        return (true, quotePxE8);
     }
 
     function _tryPrepareBridgeAmounts(bool /* isBuy */, uint64 sz, uint64 spotPx, uint8 /* baseWeiDecimals */)
