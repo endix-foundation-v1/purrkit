@@ -126,7 +126,7 @@ library CoreSimulatorLib {
         // Setting storage variables at the etched address
         hyperCore.setStakingYieldIndex(1e18);
         hyperCore.setUseRealL1Read(true);
-        hyperCore.setSpotMakerFee(400);
+        hyperCore.setSpotMakerFee(700);
         hyperCore.setPerpMakerFee(150);
 
         vm.etch(address(coreWriter), type(CoreWriterSim).runtimeCode);
