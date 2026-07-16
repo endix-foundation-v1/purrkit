@@ -564,6 +564,36 @@ contract HyperCore is CoreExecution {
         }
     }
 
+    /// @notice Brain-side Tier-1 fill preview for a decoded spot LIMIT_ORDER. The queue-bridge runner
+    ///         calls this over RPC so the crossing + execution price come from the brain itself — NOT a
+    ///         re-derivation in TypeScript. Mirrors the offline matcher exactly
+    ///         (`CoreSimulatorLib._tryGetSpotPxForBridge` + crossing + `_tryPrepareBridgeAmounts`): the
+    ///         execution price is the normalized 8-dec spot price (`readSpotPx × 10^baseSzDecimals`), the
+    ///         order crosses when `isBuy ? limitPx >= px : limitPx <= px`, and a crossing order fills its
+    ///         full size. The caller applies the returned outcome via `applyBridgeActionResult`. This is
+    ///         the single source of truth for the bridge fill price — no convention lives off-contract.
+    /// @param spotMarketId The base/USDC spot market the order trades.
+    /// @param isBuy True for a buy (base in), false for a sell (base out).
+    /// @param limitPx The order's limit price (8-dec).
+    /// @param sz The order size (8-dec base units; == filled size on a cross).
+    /// @return executable True when the order crosses at a usable (non-zero) price.
+    /// @return filledAmount The base size filled on a cross (== `sz`; 8-dec). Zero when not executable.
+    /// @return executionPrice The normalized 8-dec execution price (`readSpotPx × 10^baseSzDecimals`).
+    function previewSpotFill(uint32 spotMarketId, bool isBuy, uint64 limitPx, uint64 sz)
+        external
+        returns (bool executable, uint64 filledAmount, uint64 executionPrice)
+    {
+        uint64 baseToken = readSpotInfo(spotMarketId).tokens[0];
+        uint8 baseSzDecimals = _tokens[baseToken].szDecimals;
+        executionPrice = readSpotPx(spotMarketId) * SafeCast.toUint64(10 ** baseSzDecimals);
+        if (executionPrice == 0 || sz == 0) {
+            return (false, 0, 0);
+        }
+        executable = isBuy ? limitPx >= executionPrice : limitPx <= executionPrice;
+        filledAmount = sz;
+        return (executable, filledAmount, executionPrice);
+    }
+
     function getSpotInfo(uint32 index) external returns (PrecompileLib.SpotInfo memory) {
         return readSpotInfo(index);
     }
